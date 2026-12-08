@@ -10,7 +10,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
 import { type Db, withoutContext, withUserSession } from "./client";
-import { archiveJob, deleteJob, QUEUE_NAMES, QUEUES, queueMetrics, readJobs, sendJob, setJobVisibility } from "./queue";
+import {
+  archiveJob,
+  claimJob,
+  deleteJob,
+  QUEUE_NAMES,
+  QUEUES,
+  queueMetrics,
+  readJobs,
+  sendJob,
+  setJobVisibility,
+} from "./queue";
 import {
   asService,
   createTestDb,
@@ -246,5 +256,47 @@ describe("scheduled functions", () => {
   test("app_service cannot call the scheduled functions", async () => {
     const code = await errorCode(() => withoutContext(db, (tx) => tx`select mt.enqueue_invoice_polls()`));
     expect(code).toBe(INSUFFICIENT_PRIVILEGE);
+  });
+});
+
+// covers ADR-045 (mt.claim_job: one run per message between kicks and drains)
+describe("claimJob", () => {
+  const svc = <T>(fn: (tx: Parameters<Parameters<typeof withoutContext>[1]>[0]) => Promise<T>) =>
+    withoutContext(db, fn, "app_service");
+  const outbound = () => ({ v: 1, restaurantId: a.restaurantId, messageId: a.messageId });
+
+  test("claims a visible message once and hides it from pgmq.read", async () => {
+    const msgId = await asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound()));
+    const first = await svc((tx) => claimJob(tx, QUEUES.outboundMessages, msgId, 60));
+    expect(first).toMatchObject({ msgId, readCount: 1, message: outbound() });
+    expect(await svc((tx) => claimJob(tx, QUEUES.outboundMessages, msgId, 60))).toBeNull();
+    expect(await svc((tx) => readJobs(tx, QUEUES.outboundMessages, 60, 10))).toEqual([]);
+  });
+
+  test("does not claim a message a read holds, a delayed message, or an archived one", async () => {
+    const held = await asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound()));
+    await svc((tx) => readJobs(tx, QUEUES.outboundMessages, 60, 1));
+    expect(await svc((tx) => claimJob(tx, QUEUES.outboundMessages, held, 60))).toBeNull();
+
+    const delayed = await asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound(), 30));
+    expect(await svc((tx) => claimJob(tx, QUEUES.outboundMessages, delayed, 60))).toBeNull();
+
+    const gone = await asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound()));
+    await svc((tx) => archiveJob(tx, QUEUES.outboundMessages, gone));
+    expect(await svc((tx) => claimJob(tx, QUEUES.outboundMessages, gone, 60))).toBeNull();
+  });
+
+  test("two concurrent claims: exactly one wins", async () => {
+    const msgId = await asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound()));
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => svc((tx) => claimJob(tx, QUEUES.outboundMessages, msgId, 60))),
+    );
+    expect(results.filter((r) => r !== null)).toHaveLength(1);
+  });
+
+  test("refuses an unknown queue and a non-positive timeout", async () => {
+    expect(await errorCode(() => svc((tx) => tx`select * from mt.claim_job('public_x', 1, 60)`))).toBe("22023");
+    expect(await errorCode(() => svc((tx) => tx`select * from mt.claim_job('mt_nope', 1, 60)`))).toBe("22023");
+    expect(await errorCode(() => svc((tx) => tx`select * from mt.claim_job('mt_sync', 1, 0)`))).toBe("22023");
   });
 });

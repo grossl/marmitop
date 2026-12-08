@@ -25,6 +25,7 @@ export {
 
 export {
   archiveJob,
+  claimJob,
   deleteJob,
   QUEUE_NAMES,
   QUEUES,

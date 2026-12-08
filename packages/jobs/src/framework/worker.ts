@@ -1,6 +1,11 @@
-// QueueWorker: the pgmq consumer loop (ADR-007, 04.architecture.md "Queue design").
+// QueueWorker: runs pgmq jobs (ADR-007, ADR-045, 04.architecture.md "Job framework").
 //
-// One loop per registered queue. Each tick reads up to `batchSize` messages
+// Three entry points share `process` (attempt row, retry schedule, archive):
+//   start()          one poll loop per registered queue (the worker app)
+//   runOne(q, id)    claims one message with mt.claim_job and runs it (a kick)
+//   drain(opts)      reads every queue until empty or the deadline (the pg_cron backstop)
+//
+// The poll loop: one loop per registered queue. Each tick reads up to `batchSize` messages
 // with the queue's visibility timeout and runs them through a semaphore shared
 // by all queues (`MT_WORKER_CONCURRENCY`). For each message:
 //
@@ -38,6 +43,28 @@ export interface QueueWorkerOptions {
   readonly idleDelayMs?: number;
   /** Pause after a failed read (database down). Default 5000 ms. */
   readonly errorDelayMs?: number;
+  /** Milliseconds clock for drain deadlines. Injected in tests. */
+  readonly now?: () => number;
+}
+
+/** What `runOne` did. `not_claimed`: gone, held by a drain or another kick, or still delayed. */
+export type RunOneResult = "ran" | "not_claimed" | "unknown_queue" | "stopped";
+
+export interface DrainOptions {
+  /** Stop reading new messages after this many milliseconds. Running jobs still finish. */
+  readonly deadlineMs: number;
+  /** Queues to read. Default: every registered queue. */
+  readonly queues?: readonly QueueName[];
+}
+
+export interface DrainResult {
+  /** Jobs run by this drain. */
+  readonly processed: number;
+  readonly durationMs: number;
+  /** True when the deadline stopped a queue that still had messages. */
+  readonly timedOut: boolean;
+  /** Queues whose read failed. */
+  readonly failedQueues: readonly QueueName[];
 }
 
 export interface WorkerHealth {
@@ -74,6 +101,7 @@ export class QueueWorker {
   private readonly batchSize: number;
   private readonly idleDelayMs: number;
   private readonly errorDelayMs: number;
+  private readonly now: () => number;
   private readonly slots: Semaphore;
   private readonly abort = new AbortController();
   private readonly inFlight = new Set<Promise<void>>();
@@ -91,6 +119,7 @@ export class QueueWorker {
     this.batchSize = Math.max(1, options.batchSize ?? concurrency);
     this.idleDelayMs = options.idleDelayMs ?? 1000;
     this.errorDelayMs = options.errorDelayMs ?? 5000;
+    this.now = options.now ?? Date.now;
     this.slots = new Semaphore(concurrency);
   }
 
@@ -156,18 +185,66 @@ export class QueueWorker {
   async tick(queue: QueueName): Promise<number> {
     this.lastTickAt = new Date();
     const messages = await this.client.read(queue, this.registry.visibilityTimeoutSeconds(queue), this.batchSize);
-    const runs = messages.map(async (m) => {
-      await this.slots.acquire();
-      const run = this.process(queue, m).finally(() => this.slots.release());
-      this.inFlight.add(run);
-      try {
-        await run;
-      } finally {
-        this.inFlight.delete(run);
-      }
-    });
-    await Promise.all(runs);
+    await Promise.all(messages.map((m) => this.track(queue, m)));
     return messages.length;
+  }
+
+  /**
+   * A kick (ADR-045): claims this one message and runs it. A message that a drain, a poll loop, or
+   * another kick holds is left alone, so a job never runs twice at once.
+   */
+  async runOne(queue: QueueName, msgId: number): Promise<RunOneResult> {
+    if (this.state === "stopping" || this.state === "stopped") return "stopped";
+    if (!this.registry.queues().includes(queue)) return "unknown_queue";
+    const m = await this.client.claim(queue, msgId, this.registry.visibilityTimeoutSeconds(queue));
+    if (m === null) return "not_claimed";
+    await this.track(queue, m);
+    return "ran";
+  }
+
+  /**
+   * The backstop (ADR-045): reads each queue until it is empty or `deadlineMs` passes, then waits for
+   * the jobs it started. Queues run side by side and share the concurrency limit. A failed read stops
+   * that queue only.
+   */
+  async drain(options: DrainOptions): Promise<DrainResult> {
+    const started = this.now();
+    const before = this.processed;
+    let timedOut = false;
+    const failedQueues: QueueName[] = [];
+    const queues = options.queues ?? this.registry.queues();
+    await Promise.all(
+      queues.map(async (queue) => {
+        while (this.state !== "stopping" && this.state !== "stopped") {
+          if (this.now() - started >= options.deadlineMs) {
+            timedOut = true;
+            return;
+          }
+          let count: number;
+          try {
+            count = await this.tick(queue);
+          } catch (error) {
+            this.log.error("queue read failed", { queue, error: (error as Error).message });
+            failedQueues.push(queue);
+            return;
+          }
+          if (count === 0) return;
+        }
+      }),
+    );
+    return { processed: this.processed - before, durationMs: this.now() - started, timedOut, failedQueues };
+  }
+
+  /** Runs one read or claimed message under the concurrency limit and tracks it for `stop()`. */
+  private async track(queue: QueueName, m: QueueMessage<unknown>): Promise<void> {
+    await this.slots.acquire();
+    const run = this.process(queue, m).finally(() => this.slots.release());
+    this.inFlight.add(run);
+    try {
+      await run;
+    } finally {
+      this.inFlight.delete(run);
+    }
   }
 
   private async process(queue: QueueName, m: QueueMessage<unknown>): Promise<void> {

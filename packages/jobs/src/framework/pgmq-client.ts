@@ -6,6 +6,7 @@
 import {
   archiveJob,
   type ContextOptions,
+  claimJob,
   type Db,
   type QueueMessage,
   type QueueName,
@@ -26,6 +27,14 @@ export class PgmqQueueClient implements QueueClient {
 
   read(queue: QueueName, visibilityTimeoutSeconds: number, qty: number): Promise<QueueMessage<unknown>[]> {
     return withoutContext(this.db, (tx) => readJobs<unknown>(tx, queue, visibilityTimeoutSeconds, qty), "app_service");
+  }
+
+  claim(queue: QueueName, msgId: number, visibilityTimeoutSeconds: number): Promise<QueueMessage<unknown> | null> {
+    return withoutContext(
+      this.db,
+      (tx) => claimJob<unknown>(tx, queue, msgId, visibilityTimeoutSeconds),
+      "app_service",
+    );
   }
 
   async complete(input: CompleteInput): Promise<void> {

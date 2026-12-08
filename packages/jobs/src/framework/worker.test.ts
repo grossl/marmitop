@@ -293,3 +293,137 @@ describe("QueueWorker lifecycle", () => {
     expect(worker.health()).toMatchObject({ processed: 1, failed: 1 });
   });
 });
+
+// covers ADR-045 (kicks and drains share the attempt, retry, and archive rules)
+describe("QueueWorker.runOne", () => {
+  test("runs the claimed message once: attempt row, archive", async () => {
+    let runs = 0;
+    const { handler } = syncHandler(async () => {
+      runs++;
+      return { kind: "ok" };
+    });
+    const { queue, worker } = setup(handler);
+    const id = queue.send(QUEUES.sync, job());
+    expect(await worker.runOne(QUEUES.sync, id)).toBe("ran");
+    expect(await worker.runOne(QUEUES.sync, id)).toBe("not_claimed");
+    expect(runs).toBe(1);
+    expect(queue.attempts.map((a) => a.outcome)).toEqual(["ok"]);
+    expect(queue.pending(QUEUES.sync)).toHaveLength(0);
+  });
+
+  test("leaves a message that a read holds, and a delayed message", async () => {
+    let runs = 0;
+    const { handler } = syncHandler(async () => {
+      runs++;
+      return { kind: "ok" };
+    });
+    const { queue, worker } = setup(handler);
+    const held = queue.send(QUEUES.sync, job());
+    await queue.read(QUEUES.sync, 60, 1);
+    const delayed = queue.send(QUEUES.sync, job(), 3);
+    expect(await worker.runOne(QUEUES.sync, held)).toBe("not_claimed");
+    expect(await worker.runOne(QUEUES.sync, delayed)).toBe("not_claimed");
+    queue.now += 3000;
+    expect(await worker.runOne(QUEUES.sync, delayed)).toBe("ran");
+    expect(runs).toBe(1);
+  });
+
+  test("a claimed message is invisible to a drain until its timeout", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let runs = 0;
+    const { handler } = syncHandler(async () => {
+      runs++;
+      await gate;
+      return { kind: "ok" };
+    });
+    const { queue, worker } = setup(handler);
+    const id = queue.send(QUEUES.sync, job());
+    const kick = worker.runOne(QUEUES.sync, id);
+    await Bun.sleep(0);
+    const drained = await worker.drain({ deadlineMs: 1000 });
+    expect(drained.processed).toBe(0);
+    release();
+    expect(await kick).toBe("ran");
+    expect(runs).toBe(1);
+  });
+
+  test("a retry from a kick follows the schedule", async () => {
+    const { handler } = syncHandler(async () => ({ kind: "retry", errorCode: "timeout" }));
+    const { queue, worker } = setup(handler);
+    const id = queue.send(QUEUES.sync, job());
+    expect(await worker.runOne(QUEUES.sync, id)).toBe("ran");
+    expect(queue.sent).toEqual([
+      { queue: QUEUES.sync, message: job({ attempt: 2 }), delaySeconds: Math.ceil((RETRY_DELAYS_MS[0] ?? 0) / 1000) },
+    ]);
+  });
+
+  test("unknown queue and stopped worker", async () => {
+    const { handler } = syncHandler(async () => ({ kind: "ok" }));
+    const { queue, worker } = setup(handler);
+    const id = queue.send(QUEUES.outboundMessages, { v: 1, restaurantId: R, messageId: S });
+    expect(await worker.runOne(QUEUES.outboundMessages, id)).toBe("unknown_queue");
+    await worker.stop();
+    expect(await worker.runOne(QUEUES.sync, queue.send(QUEUES.sync, job()))).toBe("stopped");
+  });
+});
+
+describe("QueueWorker.drain", () => {
+  test("runs every visible message and stops when the queue is empty", async () => {
+    let runs = 0;
+    const { handler } = syncHandler(async () => {
+      runs++;
+      return { kind: "ok" };
+    });
+    const { queue, worker } = setup(handler, { concurrency: 2 });
+    for (let i = 0; i < 5; i++) queue.send(QUEUES.sync, job());
+    queue.send(QUEUES.sync, job(), 30);
+    const result = await worker.drain({ deadlineMs: 10_000 });
+    expect(result).toMatchObject({ processed: 5, timedOut: false, failedQueues: [] });
+    expect(runs).toBe(5);
+    expect(queue.pending(QUEUES.sync)).toHaveLength(1);
+  });
+
+  test("stops reading at the deadline and finishes what it started", async () => {
+    let clock = 0;
+    let runs = 0;
+    const { handler } = syncHandler(async () => {
+      runs++;
+      clock += 600;
+      return { kind: "ok" };
+    });
+    const queue = new MemoryQueue();
+    const worker = new QueueWorker({
+      client: queue,
+      registry: new HandlerRegistry().register(handler),
+      log: quietLog,
+      concurrency: 1,
+      now: () => clock,
+    });
+    for (let i = 0; i < 5; i++) queue.send(QUEUES.sync, job());
+    const result = await worker.drain({ deadlineMs: 1000 });
+    expect(runs).toBe(2);
+    expect(result).toMatchObject({ processed: 2, timedOut: true });
+  });
+
+  test("a failed read stops that queue only", async () => {
+    const { handler } = syncHandler(async () => ({ kind: "ok" }));
+    const queue = new MemoryQueue();
+    const failing = {
+      read: async () => {
+        throw new Error("database down");
+      },
+      claim: queue.claim.bind(queue),
+      complete: queue.complete.bind(queue),
+    };
+    const worker = new QueueWorker({
+      client: failing,
+      registry: new HandlerRegistry().register(handler),
+      log: quietLog,
+    });
+    const result = await worker.drain({ deadlineMs: 1000 });
+    expect(result.failedQueues).toEqual([QUEUES.sync]);
+  });
+});

@@ -4,7 +4,14 @@
 import { ScriptedAssistantModel } from "@mt/core";
 import { createServiceDeps, readServerConfig } from "@mt/http";
 
-import { AnthropicAssistantModel, buildRegistry, createLogger, PgmqQueueClient, QueueWorker, readAiConfig } from "@mt/jobs";
+import {
+  AnthropicAssistantModel,
+  buildRegistry,
+  createLogger,
+  PgmqQueueClient,
+  QueueWorker,
+  readAiConfig,
+} from "@mt/jobs";
 import { healthResponse } from "./health";
 
 const log = createLogger(process.env.MT_LOG_LEVEL);

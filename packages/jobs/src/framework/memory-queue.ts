@@ -56,6 +56,24 @@ export class MemoryQueue implements QueueClient {
     });
   }
 
+  async claim(
+    queue: QueueName,
+    msgId: number,
+    visibilityTimeoutSeconds: number,
+  ): Promise<QueueMessage<unknown> | null> {
+    const i = this.items.find((x) => x.queue === queue && x.msgId === msgId && x.visibleAt <= this.now);
+    if (!i) return null;
+    i.readCount += 1;
+    i.visibleAt = this.now + visibilityTimeoutSeconds * 1000;
+    return {
+      msgId: i.msgId,
+      readCount: i.readCount,
+      enqueuedAt: i.enqueuedAt,
+      visibleAt: new Date(i.visibleAt),
+      message: i.message,
+    };
+  }
+
   async complete(input: CompleteInput): Promise<void> {
     if (input.attempt) this.attempts.push({ ...input.attempt, queue: input.queue, msgId: input.msgId });
     const i = this.items.findIndex((x) => x.queue === input.queue && x.msgId === input.msgId);

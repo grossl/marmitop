@@ -8,6 +8,7 @@ import { connectWhatsApp, type GatewayFactory, type ServiceDeps } from "@mt/http
 import { createTestServiceDeps, userCtx } from "@mt/http/testing";
 
 import { PgmqQueueClient } from "./framework/pgmq-client";
+import { HandlerRegistry } from "./framework/registry";
 import { QueueWorker } from "./framework/worker";
 import { createOutboundMessageHandler } from "./handlers/outbound-message";
 import { createWhatsAppReconcileHandler } from "./handlers/whatsapp-reconcile";
@@ -195,5 +196,29 @@ describe("DbReconcileStore with the poll handler (FR-107)", () => {
     const [w] = await db<{ last_sync_cursor: Date }[]>`
       select last_sync_cursor from public.integrations_whatsapp where restaurant_id = ${a.restaurantId}`;
     expect(w?.last_sync_cursor.toISOString()).toBe(m.createdAt.toISOString());
+  });
+});
+
+// covers ADR-045: a kick and drains race on the same outbound message on real pgmq
+describe("runOne and drain on pgmq", () => {
+  test("a kick racing two drains sends the message once", async () => {
+    const id = await pendingMessage("Corrida");
+    const msgId = await asService(db, a.systemCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, job(id)));
+    const registry = new HandlerRegistry().register(
+      createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor: () => gateway }),
+    );
+    const worker = () => new QueueWorker({ client: new PgmqQueueClient(db), registry, log: quiet });
+    const before = gateway.sentTexts.length;
+    const [kick, d1, d2] = await Promise.all([
+      worker().runOne(QUEUES.outboundMessages, msgId),
+      worker().drain({ deadlineMs: 5000 }),
+      worker().drain({ deadlineMs: 5000 }),
+    ]);
+    expect([kick === "ran" ? 1 : 0, d1.processed, d2.processed].reduce((x, y) => x + y)).toBe(1);
+    expect(await message(id)).toMatchObject({ status: "sent" });
+    expect(gateway.sentTexts.length).toBe(before + 1);
+    const [n] = await db<{ n: number }[]>`
+      select count(*)::int as n from public.job_attempts where queue = 'mt_outbound_messages' and msg_id = ${msgId}`;
+    expect(n?.n).toBe(1);
   });
 });

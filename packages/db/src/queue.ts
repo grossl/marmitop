@@ -93,6 +93,33 @@ export async function readJobs<T>(
   }));
 }
 
+/**
+ * Claims one message by id and hides it for `visibilityTimeoutSeconds` (`mt.claim_job`, ADR-045).
+ * Null when the message is gone or not visible now (a drain or another kick holds it, or its
+ * delay has not passed). Bumps `read_ct` as `pgmq.read` does.
+ */
+export async function claimJob<T>(
+  tx: Tx,
+  queue: QueueName,
+  msgId: number,
+  visibilityTimeoutSeconds: number,
+): Promise<QueueMessage<T> | null> {
+  assertQueue(queue);
+  const rows = await tx<RawMessageRow[]>`
+    select msg_id, read_ct, enqueued_at, vt, message
+    from mt.claim_job(${queue}::text, ${msgId}::bigint, ${visibilityTimeoutSeconds}::integer)
+  `;
+  const row = rows[0];
+  if (row === undefined) return null;
+  return {
+    msgId: Number(row.msg_id),
+    readCount: row.read_ct,
+    enqueuedAt: row.enqueued_at,
+    visibleAt: row.vt,
+    message: row.message as T,
+  };
+}
+
 /** Moves a message to its archive table. False when it was already gone. */
 export async function archiveJob(tx: Tx, queue: QueueName, msgId: number): Promise<boolean> {
   assertQueue(queue);

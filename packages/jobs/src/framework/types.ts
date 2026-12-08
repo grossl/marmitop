@@ -82,6 +82,11 @@ export interface CompleteInput {
 /** The framework's view of pgmq. `PgmqQueueClient` is the real one; `MemoryQueue` the test one. */
 export interface QueueClient {
   read(queue: QueueName, visibilityTimeoutSeconds: number, qty: number): Promise<QueueMessage<unknown>[]>;
+  /**
+   * Claims one message by id for `visibilityTimeoutSeconds` (`mt.claim_job`, ADR-045). Null when it
+   * is gone or not visible now: a read or another claim holds it, or its delay has not passed.
+   */
+  claim(queue: QueueName, msgId: number, visibilityTimeoutSeconds: number): Promise<QueueMessage<unknown> | null>;
   /** Writes the attempt row, archives the message, and enqueues the retry, in one transaction. */
   complete(input: CompleteInput): Promise<void>;
 }
