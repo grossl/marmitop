@@ -4,13 +4,8 @@
 import { ScriptedAssistantModel } from "@mt/core";
 import { createServiceDeps, readServerConfig } from "@mt/http";
 
-import { AnthropicAssistantModel } from "./ai/anthropic-model";
-import { readAiConfig } from "./ai/config";
-import { createLogger } from "./framework/logger";
-import { PgmqQueueClient } from "./framework/pgmq-client";
-import { QueueWorker } from "./framework/worker";
+import { AnthropicAssistantModel, buildRegistry, createLogger, PgmqQueueClient, QueueWorker, readAiConfig } from "@mt/jobs";
 import { healthResponse } from "./health";
-import { buildRegistry } from "./registry";
 
 const log = createLogger(process.env.MT_LOG_LEVEL);
 // The worker never reads MT_PUBLIC_URL, so it does not require it (ADR-041).

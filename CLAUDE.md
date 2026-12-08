@@ -80,8 +80,8 @@ Test naming: `*.test.ts` (unit), `*.integration.test.ts` (needs a database).
 - `apps/dashboard` (`@mt/dashboard`) — Next.js 16 UI, Turbopack, shadcn/ui.
 - `apps/api` (`@mt/api`) — Hono. Public API (API key) and inbound webhooks
   (`backend-uatis`, `web-nf`). `GET /v1/health`.
-- `apps/worker` (`@mt/worker`) — Bun process consuming pgmq queues. Health
-  server on :8181.
+- `apps/worker` (`@mt/worker`) — Bun process running the `@mt/jobs` poll loop.
+  Health server on :8181. Going away per ADR-045.
 - `apps/print-agent` (`@mt/print-agent`) — Bun process on the restaurant's
   counter computer. Claims print jobs through the public API and prints
   ESC/POS tickets with `lp -o raw` (ADR-038).
@@ -91,6 +91,8 @@ Test naming: `*.test.ts` (unit), `*.integration.test.ts` (needs a database).
 - `packages/schemas` — Zod schemas shared by api, dashboard, worker.
 - `packages/http` — services (one function per use case) shared by api and
   dashboard.
+- `packages/jobs` — job framework (poll loop, `runOne`, `drain`), queue
+  handlers and stores, Anthropic adapter (ADR-045).
 - `packages/ui` — shadcn/ui components. Import as `@mt/ui/components/button`;
   `cn` lives in `@mt/ui/lib/utils`. The dashboard `globals.css` `@source`s this
   package so Tailwind v4 generates its classes.

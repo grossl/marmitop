@@ -8,8 +8,7 @@ import { createTestDb, type RestaurantFixture, seedRestaurant, truncateAll } fro
 import { runAiTurn, type ServiceDeps } from "@mt/http";
 import { createTestServiceDeps } from "@mt/http/testing";
 
-import { AnthropicAssistantModel } from "../src/ai/anthropic-model";
-import { readAiConfig } from "../src/ai/config";
+import { AnthropicAssistantModel, readAiConfig } from "@mt/jobs";
 import { CASES, type EvalCase, PAYMENT_WORDS } from "./cases";
 
 // USD per million tokens. An estimate: cache writes are not priced. Unknown models print "n/d".
