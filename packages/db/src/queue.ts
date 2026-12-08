@@ -8,6 +8,8 @@
 // Producers call `sendJob` inside the same transaction as the row the job acts
 // on, so a rollback drops the job too.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { Tx } from "./client";
 
 export const QUEUES = {
@@ -56,6 +58,27 @@ function assertQueue(queue: string): asserts queue is QueueName {
 }
 
 /** Enqueues one message, invisible for `delaySeconds`. Returns the pgmq message id. */
+/** A job enqueued inside a `collectKicks` scope (ADR-045). The caller runs it after commit. */
+export interface Kick {
+  readonly queue: QueueName;
+  readonly msgId: number;
+  readonly delaySeconds: number;
+}
+
+const kickScope = new AsyncLocalStorage<Kick[]>();
+
+/**
+ * Runs `fn` and returns the jobs that `sendJob` enqueued inside it, in order (ADR-045 "Kicks").
+ * Call it around the whole transaction and run the kicks only after `fn` resolves, so a
+ * rolled-back transaction gives no kicks. A message from a rolled-back savepoint can still be
+ * listed; claiming it later finds nothing. Scopes nest: an inner scope keeps its own kicks.
+ */
+export async function collectKicks<T>(fn: () => Promise<T>): Promise<{ result: T; kicks: Kick[] }> {
+  const kicks: Kick[] = [];
+  const result = await kickScope.run(kicks, fn);
+  return { result, kicks };
+}
+
 export async function sendJob(tx: Tx, queue: QueueName, message: unknown, delaySeconds = 0): Promise<number> {
   assertQueue(queue);
   // `::text::jsonb`: with a bare jsonb cast postgres.js would JSON-encode the
@@ -65,7 +88,9 @@ export async function sendJob(tx: Tx, queue: QueueName, message: unknown, delayS
   `;
   const row = rows[0];
   if (row === undefined) throw new Error(`pgmq.send returned no message id for ${queue}`);
-  return row.msg_id;
+  const msgId = Number(row.msg_id);
+  kickScope.getStore()?.push({ queue, msgId, delaySeconds });
+  return msgId;
 }
 
 /**

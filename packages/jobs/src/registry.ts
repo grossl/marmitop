@@ -22,30 +22,33 @@ import { DbOutboundStore } from "./stores/outbound-store";
 import { DbReconcileStore } from "./stores/reconcile-store";
 import { DbWebhookDeliveryStore } from "./stores/webhook-delivery-store";
 
-export function buildRegistry(deps: ServiceDeps, log: Logger, model: AssistantModel): HandlerRegistry {
+/**
+ * The handler set. `model: null` leaves `mt_ai_turns` out, so a process with no Anthropic key
+ * never claims an AI turn (it would fail and pause the conversation); another runner takes it.
+ */
+export function buildRegistry(deps: ServiceDeps, log: Logger, model: AssistantModel | null): HandlerRegistry {
   const gatewayFor = deps.gateways.whatsapp.bind(deps.gateways);
   const reconcileStore = new DbReconcileStore(deps);
   const invoiceDeps = { store: new DbInvoiceJobStore(deps), gatewayFor: deps.gateways.invoices.bind(deps.gateways) };
-  return (
-    new HandlerRegistry()
-      .register(createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor }))
-      .register(createWhatsAppReconcileHandler({ store: reconcileStore, gatewayFor, clock: deps.clock, log }))
-      // P6: mt_invoice_jobs issue | poll | cancel (ADR-003)
-      .register(createInvoiceIssueHandler(invoiceDeps))
-      .register(createInvoicePollHandler(invoiceDeps))
-      .register(createInvoiceCancelHandler(invoiceDeps))
-      // P7: mt_webhook_deliveries (FR-146..FR-148, ADR-009)
-      .register(
-        createWebhookDeliveryHandler({
-          store: new DbWebhookDeliveryStore(deps),
-          sender: new SafeFetchWebhookSender({
-            fetch: createSafeFetch({ allowPrivateHosts: deps.allowPrivateHosts }),
-            clock: deps.clock,
-          }),
+  const registry = new HandlerRegistry()
+    .register(createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor }))
+    .register(createWhatsAppReconcileHandler({ store: reconcileStore, gatewayFor, clock: deps.clock, log }))
+    // P6: mt_invoice_jobs issue | poll | cancel (ADR-003)
+    .register(createInvoiceIssueHandler(invoiceDeps))
+    .register(createInvoicePollHandler(invoiceDeps))
+    .register(createInvoiceCancelHandler(invoiceDeps))
+    // P7: mt_webhook_deliveries (FR-146..FR-148, ADR-009)
+    .register(
+      createWebhookDeliveryHandler({
+        store: new DbWebhookDeliveryStore(deps),
+        sender: new SafeFetchWebhookSender({
+          fetch: createSafeFetch({ allowPrivateHosts: deps.allowPrivateHosts }),
           clock: deps.clock,
         }),
-      )
-      // P10: mt_ai_turns, the AI order assistant (ADR-025)
-      .register(createAiTurnHandler({ serviceDeps: deps, model }))
-  );
+        clock: deps.clock,
+      }),
+    );
+  // P10: mt_ai_turns, the AI order assistant (ADR-025)
+  if (model !== null) registry.register(createAiTurnHandler({ serviceDeps: deps, model }));
+  return registry;
 }

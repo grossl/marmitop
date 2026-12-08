@@ -13,6 +13,7 @@ import { type Db, withoutContext, withUserSession } from "./client";
 import {
   archiveJob,
   claimJob,
+  collectKicks,
   deleteJob,
   QUEUE_NAMES,
   QUEUES,
@@ -298,5 +299,46 @@ describe("claimJob", () => {
     expect(await errorCode(() => svc((tx) => tx`select * from mt.claim_job('public_x', 1, 60)`))).toBe("22023");
     expect(await errorCode(() => svc((tx) => tx`select * from mt.claim_job('mt_nope', 1, 60)`))).toBe("22023");
     expect(await errorCode(() => svc((tx) => tx`select * from mt.claim_job('mt_sync', 1, 0)`))).toBe("22023");
+  });
+});
+
+// covers ADR-045 "Kicks"
+describe("collectKicks", () => {
+  const outbound = () => ({ v: 1, restaurantId: a.restaurantId, messageId: a.messageId });
+
+  test("lists the jobs sendJob enqueued in the scope, in order, with their delay", async () => {
+    const { result, kicks } = await collectKicks(() =>
+      asService(db, a.attendantCtx, async (tx) => {
+        const first = await sendJob(tx, QUEUES.outboundMessages, outbound());
+        const second = await sendJob(tx, QUEUES.outboundMessages, outbound(), 3);
+        return [first, second];
+      }),
+    );
+    expect(kicks).toEqual([
+      { queue: QUEUES.outboundMessages, msgId: result[0] ?? -1, delaySeconds: 0 },
+      { queue: QUEUES.outboundMessages, msgId: result[1] ?? -1, delaySeconds: 3 },
+    ]);
+  });
+
+  test("outside a scope nothing is collected, and an inner scope keeps its own kicks", async () => {
+    await asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound()));
+    const outer = await collectKicks(async () => {
+      const inner = await collectKicks(() =>
+        asService(db, a.attendantCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, outbound())),
+      );
+      expect(inner.kicks).toHaveLength(1);
+      return null;
+    });
+    expect(outer.kicks).toEqual([]);
+  });
+
+  test("a rolled-back transaction rejects, so the caller never sees its kicks", async () => {
+    const run = collectKicks(() =>
+      asService(db, a.attendantCtx, async (tx) => {
+        await sendJob(tx, QUEUES.outboundMessages, outbound());
+        throw new Error("rollback");
+      }),
+    );
+    await expect(run).rejects.toThrow("rollback");
   });
 });

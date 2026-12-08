@@ -1,6 +1,7 @@
 // The worker framework. See types.ts for the handler contract and worker.ts
 // for the loop. docs/04.architecture.md "Worker framework" shows how to add a handler.
 
+export { type Deferrer, TrackedDeferrer } from "./defer";
 export { createLogger } from "./logger";
 export { MemoryQueue } from "./memory-queue";
 export { PgmqQueueClient } from "./pgmq-client";

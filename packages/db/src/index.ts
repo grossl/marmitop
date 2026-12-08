@@ -26,7 +26,9 @@ export {
 export {
   archiveJob,
   claimJob,
+  collectKicks,
   deleteJob,
+  type Kick,
   QUEUE_NAMES,
   QUEUES,
   type QueueMessage,

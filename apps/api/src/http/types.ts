@@ -3,9 +3,9 @@
 // public API routes and the API-key middleware.
 
 import type { Clock } from "@mt/core";
-import type { UatisInboundStore } from "@mt/http";
-import type { WebNfInboundStore } from "@mt/http";
-import type { PublicApiBackend } from "@mt/http";
+import type { PublicApiBackend, UatisInboundStore, WebNfInboundStore } from "@mt/http";
+
+import type { ApiJobs } from "./jobs";
 
 export interface ApiLogger {
   info(message: string, fields?: Record<string, unknown>): void;
@@ -22,4 +22,6 @@ export interface ApiDeps {
   readonly webNfInbound?: WebNfInboundStore;
   /** /v1/orders, /v1/customers, /v1/menu, /v1/messages behind the API key (P7). Absent: not mounted. */
   readonly publicApi?: PublicApiBackend;
+  /** ADR-045: kicks after each request and `/internal/jobs/*`. Absent: jobs wait for the worker. */
+  readonly jobs?: ApiJobs;
 }

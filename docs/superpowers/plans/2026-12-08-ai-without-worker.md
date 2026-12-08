@@ -1,6 +1,6 @@
 # Atendente IA without the worker
 
-**Status:** proposed · 2026-12-08 · not built yet · needs an ADR (ADR-045) before phase 1
+**Status:** in progress · ADR-045 accepted · phases 0–2 done 2026-12-08
 
 Today an AI turn needs `apps/worker`, an always-on Bun process on Fly. The worker reads `mt_ai_turns`, runs `runAiTurn`, and then sends the reply through a second queue, `mt_outbound_messages`, which it also reads. When the worker is down, the AI does not answer and no message goes out.
 

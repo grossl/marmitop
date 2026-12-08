@@ -2,17 +2,20 @@
 // Needs the local stack (`bun run dev:stack`) or TEST_DATABASE_URL.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { FakeGateway, FixedClock, GatewayError, ScriptedAssistantModel } from "@mt/core";
-import { type Db, QUEUES, sendJob } from "@mt/db";
+import { collectKicks, type Db, QUEUES, sendJob } from "@mt/db";
 import { asService, createTestDb, type RestaurantFixture, seedRestaurant, truncateQueues } from "@mt/db/test-harness";
 import { connectWhatsApp, type GatewayFactory, type ServiceDeps } from "@mt/http";
 import { createTestServiceDeps, userCtx } from "@mt/http/testing";
-
+import { z } from "zod";
+import { TrackedDeferrer } from "./framework/defer";
 import { PgmqQueueClient } from "./framework/pgmq-client";
 import { HandlerRegistry } from "./framework/registry";
+import type { JobHandler } from "./framework/types";
 import { QueueWorker } from "./framework/worker";
 import { createOutboundMessageHandler } from "./handlers/outbound-message";
 import { createWhatsAppReconcileHandler } from "./handlers/whatsapp-reconcile";
 import { buildRegistry } from "./registry";
+import { createJobRuntime } from "./runtime";
 import { DbOutboundStore } from "./stores/outbound-store";
 import { DbReconcileStore } from "./stores/reconcile-store";
 
@@ -220,5 +223,40 @@ describe("runOne and drain on pgmq", () => {
     const [n] = await db<{ n: number }[]>`
       select count(*)::int as n from public.job_attempts where queue = 'mt_outbound_messages' and msg_id = ${msgId}`;
     expect(n?.n).toBe(1);
+  });
+});
+
+// covers ADR-045: a job that enqueues another job (an AI turn and its reply) kicks it at once
+describe("JobRuntime on pgmq", () => {
+  test("the send that a job enqueues runs right after it, with no read", async () => {
+    const id = await pendingMessage("Resposta da IA");
+    const parentSchema = z.object({ v: z.literal(1), restaurantId: z.string(), op: z.literal("whatsapp_reconcile") });
+    const parent: JobHandler<z.infer<typeof parentSchema>> = {
+      name: "test.parent",
+      queue: QUEUES.sync,
+      op: "whatsapp_reconcile",
+      schema: parentSchema,
+      subjectType: "sync",
+      subjectId: () => null,
+      run: async () => {
+        await asService(db, a.systemCtx, (tx) => sendJob(tx, QUEUES.outboundMessages, job(id)));
+        return { kind: "ok" };
+      },
+    };
+    const registry = new HandlerRegistry()
+      .register(parent)
+      .register(createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor: () => gateway }));
+    const defer = new TrackedDeferrer(quiet);
+    const runtime = createJobRuntime({ client: new PgmqQueueClient(db), registry, defer, log: quiet });
+    const { kicks } = await collectKicks(() =>
+      asService(db, a.systemCtx, (tx) =>
+        sendJob(tx, QUEUES.sync, { v: 1, restaurantId: a.restaurantId, op: "whatsapp_reconcile" }),
+      ),
+    );
+    const before = gateway.sentTexts.length;
+    runtime.schedule(kicks);
+    await defer.idle();
+    expect(await message(id)).toMatchObject({ status: "sent" });
+    expect(gateway.sentTexts.length).toBe(before + 1);
   });
 });

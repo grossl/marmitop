@@ -26,7 +26,7 @@
 // WhatsApp send, which claims its message row before the call (ADR-017).
 
 import { decideAfterFailure } from "@mt/core";
-import type { QueueMessage, QueueName } from "@mt/db";
+import { collectKicks, type Kick, type QueueMessage, type QueueName } from "@mt/db";
 
 import type { HandlerRegistry } from "./registry";
 import type { AttemptRecord, JobContext, JobOutcome, Logger, QueueClient } from "./types";
@@ -45,6 +45,11 @@ export interface QueueWorkerOptions {
   readonly errorDelayMs?: number;
   /** Milliseconds clock for drain deadlines. Injected in tests. */
   readonly now?: () => number;
+  /**
+   * Receives the jobs a finished job enqueued (an AI reply's send, a relock, a retry), so the
+   * caller can run them at once (ADR-045). Unset: they wait for a read.
+   */
+  readonly onKicks?: (kicks: readonly Kick[]) => void;
 }
 
 /** What `runOne` did. `not_claimed`: gone, held by a drain or another kick, or still delayed. */
@@ -102,6 +107,7 @@ export class QueueWorker {
   private readonly idleDelayMs: number;
   private readonly errorDelayMs: number;
   private readonly now: () => number;
+  private readonly onKicks: ((kicks: readonly Kick[]) => void) | undefined;
   private readonly slots: Semaphore;
   private readonly abort = new AbortController();
   private readonly inFlight = new Set<Promise<void>>();
@@ -120,6 +126,7 @@ export class QueueWorker {
     this.idleDelayMs = options.idleDelayMs ?? 1000;
     this.errorDelayMs = options.errorDelayMs ?? 5000;
     this.now = options.now ?? Date.now;
+    this.onKicks = options.onKicks;
     this.slots = new Semaphore(concurrency);
   }
 
@@ -238,7 +245,11 @@ export class QueueWorker {
   /** Runs one read or claimed message under the concurrency limit and tracks it for `stop()`. */
   private async track(queue: QueueName, m: QueueMessage<unknown>): Promise<void> {
     await this.slots.acquire();
-    const run = this.process(queue, m).finally(() => this.slots.release());
+    const run = collectKicks(() => this.process(queue, m))
+      .then(({ kicks }) => {
+        if (kicks.length > 0) this.onKicks?.(kicks);
+      })
+      .finally(() => this.slots.release());
     this.inFlight.add(run);
     try {
       await run;
