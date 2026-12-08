@@ -79,6 +79,14 @@ export async function collectKicks<T>(fn: () => Promise<T>): Promise<{ result: T
   return { result, kicks };
 }
 
+/**
+ * Records a job that SQL enqueued itself (a `security definer` function that calls `pgmq.send`),
+ * so it is kicked like one from `sendJob`. Outside a `collectKicks` scope it does nothing.
+ */
+export function recordKick(kick: Kick): void {
+  kickScope.getStore()?.push(kick);
+}
+
 export async function sendJob(tx: Tx, queue: QueueName, message: unknown, delaySeconds = 0): Promise<number> {
   assertQueue(queue);
   // `::text::jsonb`: with a bare jsonb cast postgres.js would JSON-encode the

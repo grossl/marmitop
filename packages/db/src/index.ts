@@ -36,6 +36,7 @@ export {
   type QueueName,
   queueMetrics,
   readJobs,
+  recordKick,
   sendJob,
   setJobVisibility,
 } from "./queue";

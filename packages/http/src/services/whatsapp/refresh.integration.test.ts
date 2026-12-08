@@ -1,7 +1,7 @@
 // covers FR-174, FR-107 (ADR-042): "Atualizar" enqueues one timestamp poll for the caller's restaurant.
 // Needs the local stack (`bun run dev:stack`) or TEST_DATABASE_URL.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import type { Db } from "@mt/db";
+import { collectKicks, type Db, QUEUES } from "@mt/db";
 import { createTestDb, type RestaurantFixture, seedRestaurant, truncateQueues } from "@mt/db/test-harness";
 
 import { createTestServiceDeps, userCtx } from "../../testing";
@@ -37,6 +37,17 @@ describe("refreshWhatsApp", () => {
     expect(await refreshWhatsApp(deps, ctx, undefined)).toEqual({ result: "enqueued" });
     expect(await refreshWhatsApp(deps, ctx, undefined)).toEqual({ result: "already_queued" });
     expect(await queued()).toEqual([{ v: 1, restaurantId: a.restaurantId, op: "whatsapp_reconcile" }]);
+  });
+
+  test("enqueued records the job as a kick; already_queued records none (ADR-045)", async () => {
+    const deps = createTestServiceDeps(db);
+    const ctx = userCtx(a.restaurantId, a.attendantId, "attendant");
+    const first = await collectKicks(() => refreshWhatsApp(deps, ctx, undefined));
+    const [row] = await db<{ msg_id: number }[]>`select msg_id from pgmq.q_mt_sync`;
+    expect(first.kicks).toEqual([{ queue: QUEUES.sync, msgId: Number(row?.msg_id), delaySeconds: 0 }]);
+    const second = await collectKicks(() => refreshWhatsApp(deps, ctx, undefined));
+    expect(second.result).toEqual({ result: "already_queued" });
+    expect(second.kicks).toEqual([]);
   });
 
   test("restaurant B's admin never enqueues for restaurant A", async () => {
