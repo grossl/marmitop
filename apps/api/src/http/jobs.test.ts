@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import type { DrainResult } from "@mt/jobs";
 
-import { singleFlightDrain } from "./jobs";
+import { DRAIN_STALE_MS, isDrainStale, singleFlightDrain } from "./jobs";
 
 const result: DrainResult = { processed: 1, durationMs: 1, timedOut: false, failedQueues: [] };
 
@@ -27,5 +27,14 @@ describe("singleFlightDrain", () => {
     await Promise.all(tasks);
     expect(done).toEqual([result]);
     expect(start({ deadlineMs: 1 })).toBe(true);
+  });
+});
+
+describe("isDrainStale", () => {
+  test("counts from start until the first drain, then from the last drain", () => {
+    expect(isDrainStale(DRAIN_STALE_MS, 0, null)).toBe(false);
+    expect(isDrainStale(DRAIN_STALE_MS + 1, 0, null)).toBe(true);
+    expect(isDrainStale(DRAIN_STALE_MS + 1, 0, 10)).toBe(false);
+    expect(isDrainStale(2 * DRAIN_STALE_MS + 11, 0, 10)).toBe(true);
   });
 });

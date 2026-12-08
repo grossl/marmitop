@@ -28,6 +28,7 @@ import {
   DEV_DASHBOARD_URL,
   DEV_DB_HOST_PORT,
   DEV_DB_URL,
+  DEV_INTERNAL_SECRET,
   DEV_KEK_BASE64,
   DEV_MAILPIT_URL,
   DEV_STUDIO_URL,
@@ -143,12 +144,19 @@ export function buildEnvFiles(env: StackEnv, jwks: string): readonly EnvFileSpec
         ...shared,
         ...jwt,
         `MT_PUBLIC_URL=${DEV_API_PUBLIC_URL}`,
+        `MT_INTERNAL_SECRET=${DEV_INTERNAL_SECRET}`,
         "PORT=3100",
       ],
     },
     {
       relPath: join("apps", "api", ".env"),
-      lines: [...shared, ...jwt, `MT_PUBLIC_URL=${DEV_API_PUBLIC_URL}`, "PORT=3101"],
+      lines: [
+        ...shared,
+        ...jwt,
+        `MT_PUBLIC_URL=${DEV_API_PUBLIC_URL}`,
+        `MT_INTERNAL_SECRET=${DEV_INTERNAL_SECRET}`,
+        "PORT=3101",
+      ],
     },
     {
       relPath: join("apps", "worker", ".env"),

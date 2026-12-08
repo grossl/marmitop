@@ -1,6 +1,7 @@
 // POST /internal/jobs/run and POST /internal/jobs/drain (ADR-045).
 //
-// Callers: the dashboard (`after()` → run) and pg_cron through pg_net (drain).
+// Callers: the dashboard (`after()` → run), pg_cron through pg_net (drain), and
+// the host's monitor (`GET /internal/jobs/health`: 503 when no drain started in 2 minutes).
 // Both send X-Mt-Internal-Secret. With no MT_INTERNAL_SECRET configured, or a
 // wrong secret, the routes answer 404 and say nothing more, so they are not an
 // oracle. Both answer 202 at once; the work runs in the background.
@@ -45,6 +46,10 @@ export function internalJobRoutes(jobs: ApiJobs): Hono {
     if (!body.success) return c.json({ error: { code: "validation_failed", message: "Invalid body." } }, 422);
     jobs.schedule([{ queue: body.data.queue, msgId: body.data.msgId, delaySeconds: body.data.delaySeconds ?? 0 }]);
     return c.json({ accepted: true }, 202);
+  });
+  app.get("/health", async (c) => {
+    const health = await jobs.health();
+    return c.json(health, health.drainStale ? 503 : 200);
   });
   app.post("/drain", (c) => {
     const started = jobs.startDrain({ deadlineMs: jobs.drainDeadlineMs });

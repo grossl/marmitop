@@ -112,6 +112,7 @@ describe("scripts/local-dev.ts env files", () => {
         "DATABASE_URL",
         "MT_ALLOW_PRIVATE_HOSTS",
         "MT_ENV",
+        "MT_INTERNAL_SECRET",
         "MT_KEK",
         "MT_LOG_LEVEL",
         "MT_PUBLIC_URL",
@@ -126,6 +127,8 @@ describe("scripts/local-dev.ts env files", () => {
       ].sort(),
     );
     expect(names("api/.env")).toContain("SUPABASE_JWT_JWKS");
+    // ADR-045: the api and the dashboard share the internal job secret; the worker never needs it.
+    expect(names("api/.env")).toContain("MT_INTERNAL_SECRET");
     expect(names("worker/.env")).toEqual(
       [
         "DATABASE_URL",

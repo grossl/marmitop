@@ -53,6 +53,9 @@ $fn$;
 -- Migration 0001 creates app_service `nologin`; each environment attaches a
 -- password out of band. On the local stack the seed is that out of band.
 alter role app_service with login password 'marmitop-dev-app-service';
+-- ADR-045: the pg_cron drain calls the local api through pg_net (migration 0035).
+select vault.create_secret('http://host.docker.internal:3101/internal/jobs/drain', 'mt_job_drain_url');
+select vault.create_secret('marmitop-dev-internal-secret-0123456789', 'mt_internal_secret');
 
 -- ---------------------------------------------------------------------------
 -- auth.users + auth.identities

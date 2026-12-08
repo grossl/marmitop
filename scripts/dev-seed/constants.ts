@@ -63,6 +63,10 @@ export const DEV_STUDIO_URL = "http://127.0.0.1:54423";
 export const DEV_MAILPIT_URL = "http://127.0.0.1:54424";
 export const DEV_DASHBOARD_URL = "http://localhost:3100";
 export const DEV_API_PUBLIC_URL = "http://localhost:3101";
+/** ADR-045: guards the api's /internal/jobs/* on the local stack. Local only. */
+export const DEV_INTERNAL_SECRET = "marmitop-dev-internal-secret-0123456789";
+/** pg_net runs inside the database container, so it reaches the host's api through host.docker.internal. */
+export const DEV_JOB_DRAIN_URL = "http://host.docker.internal:3101/internal/jobs/drain";
 
 // ---------------------------------------------------------------------------
 // Restaurants and users

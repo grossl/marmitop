@@ -13,10 +13,13 @@
 // only fails fast.
 
 import { AppError, type ErrorCode } from "@mt/core";
-import { type ActionError, requireRole, type Role, type ServiceDeps, toActionError, type UserContext } from "@mt/http";
-import type { z, ZodTypeAny } from "zod";
+import { collectKicks, type Kick } from "@mt/db";
+import { type ActionError, type Role, requireRole, type ServiceDeps, toActionError, type UserContext } from "@mt/http";
+import type { ZodTypeAny, z } from "zod";
 
-export type ActionResult<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: ActionError };
+export type ActionResult<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: ActionError };
 
 export interface Caller {
   readonly userId: string;
@@ -32,6 +35,11 @@ export interface ActionEnvironment {
   rethrowFrameworkError(error: unknown): void;
   /** Called for errors that are not AppError/Zod/known SQLSTATE. Never receives the message. */
   logUnexpected(actionName: string, error: unknown): void;
+  /**
+   * Receives the jobs a successful action enqueued, after its transactions committed, so the api
+   * can run them at once (ADR-045). Must not throw or wait. Unset: the jobs wait for the drain.
+   */
+  onKicks?(kicks: readonly Kick[]): void;
 }
 
 export interface ActionSpec<S extends ZodTypeAny> {
@@ -66,7 +74,11 @@ export function createActionBuilders(env: ActionEnvironment) {
         requireRole(caller.ctx, minRole);
         const parsed = spec.input.safeParse(rawInput);
         if (!parsed.success) throw parsed.error;
-        const data = await handler({ input: parsed.data, ctx: caller.ctx, deps: env.getDeps() });
+        const ctx = caller.ctx;
+        const { result: data, kicks } = await collectKicks(() =>
+          handler({ input: parsed.data, ctx, deps: env.getDeps() }),
+        );
+        if (kicks.length > 0) env.onKicks?.(kicks);
         return { ok: true, data };
       } catch (error) {
         env.rethrowFrameworkError(error);
@@ -79,10 +91,14 @@ export function createActionBuilders(env: ActionEnvironment) {
 
   return {
     /** Admin or attendant (`AA` in Appendix A). */
-    memberAction: <S extends ZodTypeAny, O>(spec: ActionSpec<S>, handler: (args: ActionArgs<z.output<S>>) => Promise<O>) =>
-      build("attendant", spec, handler),
+    memberAction: <S extends ZodTypeAny, O>(
+      spec: ActionSpec<S>,
+      handler: (args: ActionArgs<z.output<S>>) => Promise<O>,
+    ) => build("attendant", spec, handler),
     /** Admin only (`A` in Appendix A). */
-    adminAction: <S extends ZodTypeAny, O>(spec: ActionSpec<S>, handler: (args: ActionArgs<z.output<S>>) => Promise<O>) =>
-      build("admin", spec, handler),
+    adminAction: <S extends ZodTypeAny, O>(
+      spec: ActionSpec<S>,
+      handler: (args: ActionArgs<z.output<S>>) => Promise<O>,
+    ) => build("admin", spec, handler),
   };
 }

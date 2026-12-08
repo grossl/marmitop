@@ -2,6 +2,7 @@
 // A missing or forbidden variable stops the process with its name only (04.architecture.md
 // "Configuration"); MT_ALLOW_PRIVATE_HOSTS with MT_ENV=production is refused (ADR-017 #5).
 
+import { QUEUE_NAMES, queueMetrics, withoutContext } from "@mt/db";
 import {
   createDbUatisInboundStore,
   createDbWebNfInboundStore,
@@ -20,7 +21,7 @@ import {
 } from "@mt/jobs";
 
 import { createApp } from "./app";
-import { singleFlightDrain } from "./http/jobs";
+import { isDrainStale, singleFlightDrain } from "./http/jobs";
 import { createApiLogger } from "./http/logger";
 
 const log = createApiLogger(process.env.MT_LOG_LEVEL);
@@ -55,13 +56,31 @@ const runtime = createJobRuntime({
   log,
   concurrency: jobsConfig.concurrency,
 });
+const startedAt = Date.now();
+let lastDrainAt: number | null = null;
 const startDrain = singleFlightDrain(
   (o) => runtime.drain(o),
   (task) => defer.defer(task),
   (r) => {
     if (r.processed > 0 || r.failedQueues.length > 0) log.info("drain finished", { ...r });
   },
+  () => {
+    lastDrainAt = Date.now();
+  },
 );
+async function jobsHealth() {
+  const queues = await withoutContext(
+    deps.db,
+    (tx) => Promise.all(QUEUE_NAMES.map((q) => queueMetrics(tx, q))),
+    "app_service",
+  );
+  return {
+    ai: model !== null,
+    lastDrainAt: lastDrainAt === null ? null : new Date(lastDrainAt).toISOString(),
+    drainStale: isDrainStale(Date.now(), startedAt, lastDrainAt),
+    queues: queues.map((m) => ({ queue: m.queueName, length: m.queueLength, oldestAgeSec: m.oldestMessageAgeSec })),
+  };
+}
 log.info("jobs ready", {
   ai: model === null ? "off (no ANTHROPIC_API_KEY)" : ai.model,
   internalRoutes: jobsConfig.internalSecret !== null,
@@ -78,6 +97,7 @@ const app = createApp({
     startDrain,
     internalSecret: jobsConfig.internalSecret,
     drainDeadlineMs: jobsConfig.drainDeadlineMs,
+    health: jobsHealth,
   },
 });
 const port = Number(process.env.PORT ?? 3101);
