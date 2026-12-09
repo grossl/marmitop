@@ -6,6 +6,8 @@
 
 import { checkPublicBaseUrl, parseKek } from "@mt/core";
 
+import type { UatisConnectConfig } from "./adapters/uatis-connect";
+
 export type MtEnv = "development" | "test" | "production";
 
 export interface ServerConfig {
@@ -34,6 +36,12 @@ export interface ServerConfig {
    * unless `requirePublicUrl: false` (ADR-041).
    */
   readonly publicUrl: string | undefined;
+  /**
+   * `UATIS_CONNECT_URL`, `UATIS_API_URL`, `UATIS_CLIENT_ID`, `UATIS_CLIENT_SECRET` (ADR-046).
+   * Optional: undefined unless all four are set and both URLs parse. Then Settings hides
+   * "Conectar com Uatis" and only the manual fields show.
+   */
+  readonly uatisConnect?: UatisConnectConfig | undefined;
 }
 
 export type ConfigResult =
@@ -57,6 +65,26 @@ function tryKek(value: string | undefined): Uint8Array | undefined {
   } catch {
     return undefined;
   }
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** ADR-046: all four variables, or none. Never echoes a value. */
+export function readUatisConnectConfig(env_: Env): UatisConnectConfig | undefined {
+  const dashboardUrl = env_.UATIS_CONNECT_URL?.trim();
+  const apiUrl = env_.UATIS_API_URL?.trim();
+  const clientId = env_.UATIS_CLIENT_ID?.trim();
+  const clientSecret = env_.UATIS_CLIENT_SECRET?.trim();
+  if (!dashboardUrl || !apiUrl || !clientId || !clientSecret) return undefined;
+  if (!isHttpUrl(dashboardUrl) || !isHttpUrl(apiUrl)) return undefined;
+  return { dashboardUrl, apiUrl, clientId, clientSecret };
 }
 
 function readEnvName(value: string | undefined): MtEnv {
@@ -101,6 +129,7 @@ export function readServerConfig(env_: Env = process.env, options: ReadServerCon
       env,
       allowPrivateHosts,
       publicUrl,
+      uatisConnect: readUatisConnectConfig(env_),
     },
   };
 }

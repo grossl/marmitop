@@ -206,6 +206,8 @@ export interface IntegrationWhatsappRow {
   /** ADR-042: push only. Null exactly when `uatis_webhook_id` is null. */
   uatis_webhook_mode: "push" | null;
   uatis_organization_id: string | null;
+  /** The backend-uatis key id that "Conectar com Uatis" made (migration 0036, ADR-046). */
+  uatis_connect_key_id: string | null;
   last_webhook_at: Date | null;
   /** Last timestamp poll (migration 0019, ADR-023). */
   last_polled_at: Date | null;

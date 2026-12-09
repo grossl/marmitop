@@ -18,6 +18,7 @@ import {
 import { type ContextOptions, createDb, type Db } from "@mt/db";
 
 import { createSafeFetch } from "./adapters/safe-fetch";
+import { HttpUatisConnectClient, type UatisConnectClient } from "./adapters/uatis-connect";
 import { UatisGateway } from "./adapters/uatis-gateway";
 import { WebNfGateway } from "./adapters/web-nf-gateway";
 import type { ServerConfig } from "./config";
@@ -50,6 +51,8 @@ export interface ServiceDeps {
   readonly allowPrivateHosts: boolean;
   /** `MT_PUBLIC_URL` as configured (ADR-021, ADR-023). Picks push or pull in `enableUatisWebhook`. */
   readonly publicUrl: string | undefined;
+  /** "Conectar com Uatis" (ADR-046). Undefined when the four `UATIS_*` variables are not set. */
+  readonly uatisConnect?: UatisConnectClient | undefined;
 }
 
 export type ServiceDepsOverrides = Partial<Omit<ServiceDeps, "env" | "contextOptions" | "allowPrivateHosts">>;
@@ -89,5 +92,14 @@ export function createServiceDeps(config: ServerConfig, overrides: ServiceDepsOv
     env: config.env,
     allowPrivateHosts: config.allowPrivateHosts,
     publicUrl: "publicUrl" in overrides ? overrides.publicUrl : config.publicUrl,
+    uatisConnect:
+      "uatisConnect" in overrides
+        ? overrides.uatisConnect
+        : config.uatisConnect
+          ? new HttpUatisConnectClient(
+              config.uatisConnect,
+              createSafeFetch({ allowPrivateHosts: config.allowPrivateHosts }),
+            )
+          : undefined,
   };
 }

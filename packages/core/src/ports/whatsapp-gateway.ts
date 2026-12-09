@@ -103,4 +103,10 @@ export interface WhatsAppGateway {
   deleteWebhook(webhookId: string): Promise<{ readonly deleted: boolean }>;
   /** Newest first. An unknown webhook throws a 404 GatewayError (FR-178). */
   listWebhookDeliveries(webhookId: string, options?: { readonly limit?: number }): Promise<readonly UatisWebhookDelivery[]>;
+  /**
+   * `DELETE /v1/connect` with this key: deletes the webhook Connect made and revokes the key
+   * (ADR-046, FR-262, FR-263). `{ revoked: false }` when backend-uatis answers 404: the key was
+   * not made by Connect, or it is already gone.
+   */
+  disconnectConnect(): Promise<{ readonly revoked: boolean }>;
 }
