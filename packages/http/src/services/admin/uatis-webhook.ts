@@ -38,6 +38,10 @@ const DESCRIPTION = "Marmitop";
 export const PUBLIC_URL_REQUIRED_ERROR =
   "O webhook precisa de uma URL pública: configure MT_PUBLIC_URL com a URL https da API.";
 
+/** ADR-046, FR-263: the Connect connection owns its webhook, and its member key cannot manage webhooks. */
+export const CONNECT_OWNS_WEBHOOK_ERROR =
+  "Esta conexão foi feita com o Uatis e já tem o webhook dela. Para trocar, conecte de novo com o Uatis.";
+
 export type EnableUatisWebhookResult =
   | { readonly ok: true; readonly webhookId: string; readonly mode: UatisWebhookMode }
   | { readonly ok: false; readonly error: string };
@@ -68,6 +72,8 @@ export interface UatisWebhookStatus {
   readonly lastSyncedAt: string | null;
   readonly deliveries: readonly UatisWebhookDeliveryView[] | null;
   readonly deliveriesError: string | null;
+  /** ADR-046: true when "Conectar com Uatis" made the connection; the panel hides its buttons. */
+  readonly viaConnect: boolean;
 }
 
 interface Row {
@@ -76,6 +82,7 @@ interface Row {
   webhook_secret_id: string | null;
   uatis_webhook_id: string | null;
   uatis_webhook_mode: UatisWebhookMode | null;
+  uatis_connect_key_id: string | null;
   last_webhook_at: Date | null;
   last_synced_at: Date | null;
 }
@@ -84,11 +91,11 @@ async function loadRow(tx: Tx, ctx: ServiceContext, lock: boolean): Promise<Row>
   const rows = lock
     ? await tx<Row[]>`
         select base_url, api_key_secret_id, webhook_secret_id, uatis_webhook_id, uatis_webhook_mode,
-               last_webhook_at, last_synced_at
+               uatis_connect_key_id, last_webhook_at, last_synced_at
         from public.integrations_whatsapp where restaurant_id = ${ctx.restaurantId} for update`
     : await tx<Row[]>`
         select base_url, api_key_secret_id, webhook_secret_id, uatis_webhook_id, uatis_webhook_mode,
-               last_webhook_at, last_synced_at
+               uatis_connect_key_id, last_webhook_at, last_synced_at
         from public.integrations_whatsapp where restaurant_id = ${ctx.restaurantId}`;
   const [row] = rows;
   if (row === undefined) throw new AppError("whatsapp_not_configured", "WhatsApp is not configured.");
@@ -128,6 +135,7 @@ export const enableUatisWebhook = defineService({
   input: z.undefined(),
   run: async ({ tx, deps, ctx }): Promise<EnableUatisWebhookResult> => {
     const row = await loadRow(tx, ctx, true);
+    if (row.uatis_connect_key_id !== null) return { ok: false, error: CONNECT_OWNS_WEBHOOK_ERROR };
     const publicUrl = checkPublicBaseUrl(deps.publicUrl, { allowPrivateHosts: deps.allowPrivateHosts });
     // FR-172, ADR-042: before any gateway call, so the stored webhook stays as it was.
     if (!publicUrl.ok) return { ok: false, error: PUBLIC_URL_REQUIRED_ERROR };
@@ -189,6 +197,7 @@ export const disableUatisWebhook = defineService({
   input: z.undefined(),
   run: async ({ tx, deps, ctx }): Promise<DisableUatisWebhookResult> => {
     const row = await loadRow(tx, ctx, true);
+    if (row.uatis_connect_key_id !== null) return { ok: false, error: CONNECT_OWNS_WEBHOOK_ERROR };
     if (row.uatis_webhook_id !== null) {
       const gateway = await gatewayFor(tx, deps, ctx, row);
       try {
@@ -218,7 +227,8 @@ export const getUatisWebhookStatus = defineService({
     const publicUrl = checkPublicBaseUrl(deps.publicUrl, { allowPrivateHosts: deps.allowPrivateHosts });
     let deliveries: UatisWebhookDeliveryView[] | null = null;
     let deliveriesError: string | null = null;
-    if (row.uatis_webhook_id !== null) {
+    // ADR-046: a Connect key is a member key, and backend-uatis lists deliveries to admins only.
+    if (row.uatis_webhook_id !== null && row.uatis_connect_key_id === null) {
       try {
         const gateway = await gatewayFor(tx, deps, ctx, row);
         const attempts = await gateway.listWebhookDeliveries(row.uatis_webhook_id, { limit: 5 });
@@ -248,6 +258,7 @@ export const getUatisWebhookStatus = defineService({
       lastSyncedAt: row.last_synced_at?.toISOString() ?? null,
       deliveries,
       deliveriesError,
+      viaConnect: row.uatis_connect_key_id !== null,
     };
   },
 });
