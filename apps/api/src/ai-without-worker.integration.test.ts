@@ -93,7 +93,7 @@ describe("AI reply without the worker", () => {
         startDrain: () => false,
         internalSecret: null,
         drainDeadlineMs: 1,
-        health: async () => ({ ai: true, lastDrainAt: null, drainStale: false, queues: [] }),
+        health: async () => ({ ai: true, stalled: false, queues: [] }),
       },
     });
 

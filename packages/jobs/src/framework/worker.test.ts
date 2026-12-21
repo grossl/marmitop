@@ -273,13 +273,13 @@ describe("QueueWorker lifecycle", () => {
       client: queue,
       registry: new HandlerRegistry().register(handler),
       log: quietLog,
-      idleDelayMs: 5,
     });
     queue.send(QUEUES.sync, job());
-    worker.start();
+    const running = worker.tick(QUEUES.sync);
     await Bun.sleep(10);
     expect(worker.health().status).toBe("ok");
     await worker.stop();
+    await running;
     expect(finished).toBe(true);
     expect(worker.health().status).toBe("stopped");
     expect(queue.attempts).toHaveLength(1);

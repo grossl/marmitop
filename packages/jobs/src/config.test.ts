@@ -18,6 +18,11 @@ describe("readJobsConfig", () => {
     expect(r).toMatchObject({ ok: true, config: { internalSecret: SECRET, concurrency: 8 } });
   });
 
+  test("production refuses a missing secret (ADR-047)", () => {
+    expect(readJobsConfig({}, { production: true })).toEqual({ ok: false, missing: ["MT_INTERNAL_SECRET"] });
+    expect(readJobsConfig({ MT_INTERNAL_SECRET: SECRET }, { production: true }).ok).toBe(true);
+  });
+
   test("refuses a short secret and a bad concurrency, naming only the variables", () => {
     expect(readJobsConfig({ MT_INTERNAL_SECRET: "short", MT_JOBS_CONCURRENCY: "0" })).toEqual({
       ok: false,

@@ -1,4 +1,4 @@
-// @mt/schemas: Zod request schemas shared by apps/api, apps/worker, and apps/dashboard (04.architecture.md).
+// @mt/schemas: Zod request schemas shared by apps/api, apps/dashboard, and packages/jobs (04.architecture.md).
 // HTTP API bodies use snake_case (06.api-spec.md). Server Action inputs use camelCase (06, Appendix A).
 
 export const packageName = "@mt/schemas";

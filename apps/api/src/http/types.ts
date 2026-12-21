@@ -22,6 +22,6 @@ export interface ApiDeps {
   readonly webNfInbound?: WebNfInboundStore;
   /** /v1/orders, /v1/customers, /v1/menu, /v1/messages behind the API key (P7). Absent: not mounted. */
   readonly publicApi?: PublicApiBackend;
-  /** ADR-045: kicks after each request and `/internal/jobs/*`. Absent: jobs wait for the worker. */
+  /** ADR-045: kicks after each request and `/internal/jobs/*`. Absent: jobs stay queued. */
   readonly jobs?: ApiJobs;
 }

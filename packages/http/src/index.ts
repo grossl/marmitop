@@ -1,4 +1,4 @@
-// @mt/http — services shared by apps/dashboard, apps/api, and apps/worker
+// @mt/http — services shared by apps/dashboard and apps/api
 // (04.architecture.md, ADR-004). See README.md for the service pattern.
 
 export const packageName = "@mt/http";
@@ -14,7 +14,6 @@ export { hasRole, requireRole } from "./auth/roles";
 export {
   type ConfigResult,
   type MtEnv,
-  type ReadServerConfigOptions,
   readServerConfig,
   type ServerConfig,
 } from "./config";

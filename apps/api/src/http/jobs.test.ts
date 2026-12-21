@@ -1,8 +1,8 @@
-// covers ADR-045 (single-flight drain)
+// covers ADR-045 (single-flight drain), ADR-047 (stalled queues)
 import { describe, expect, test } from "bun:test";
 import type { DrainResult } from "@mt/jobs";
 
-import { DRAIN_STALE_MS, isDrainStale, singleFlightDrain } from "./jobs";
+import { isStalled, STALLED_AFTER_SEC, singleFlightDrain } from "./jobs";
 
 const result: DrainResult = { processed: 1, durationMs: 1, timedOut: false, failedQueues: [] };
 
@@ -30,11 +30,12 @@ describe("singleFlightDrain", () => {
   });
 });
 
-describe("isDrainStale", () => {
-  test("counts from start until the first drain, then from the last drain", () => {
-    expect(isDrainStale(DRAIN_STALE_MS, 0, null)).toBe(false);
-    expect(isDrainStale(DRAIN_STALE_MS + 1, 0, null)).toBe(true);
-    expect(isDrainStale(DRAIN_STALE_MS + 1, 0, 10)).toBe(false);
-    expect(isDrainStale(2 * DRAIN_STALE_MS + 11, 0, 10)).toBe(true);
+describe("isStalled", () => {
+  const queue = (overdueSec: number | null) => ({ queue: "mt_sync", length: 1, overdueSec });
+
+  test("only a message due for longer than the limit stalls", () => {
+    expect(isStalled([])).toBe(false);
+    expect(isStalled([queue(null), queue(STALLED_AFTER_SEC)])).toBe(false);
+    expect(isStalled([queue(null), queue(STALLED_AFTER_SEC + 1)])).toBe(true);
   });
 });

@@ -6,11 +6,11 @@ truncates it. It spends money: about US$ 0.05 for the full set on `claude-haiku-
 
 It is not part of `bun run test`. The files here do not match `*.test.ts`.
 
-    ANTHROPIC_API_KEY=… bun run --cwd apps/worker eval:ai
-    ANTHROPIC_API_KEY=… MT_AI_MODEL=claude-sonnet-5-5 bun run --cwd apps/worker eval:ai
-    ANTHROPIC_API_KEY=… bun run --cwd apps/worker eval:ai --case "audio"
+    ANTHROPIC_API_KEY=… bun run --cwd packages/jobs eval:ai
+    ANTHROPIC_API_KEY=… MT_AI_MODEL=claude-sonnet-5-5 bun run --cwd packages/jobs eval:ai
+    ANTHROPIC_API_KEY=… bun run --cwd packages/jobs eval:ai --case "audio"
 
-Dry run: `bun run --cwd apps/worker eval:ai --dry` runs one case, "pickup, one item with size", with a
+Dry run: `bun run --cwd packages/jobs eval:ai --dry` runs one case, "pickup, one item with size", with a
 scripted model. It needs no key and no network. It checks the seeding, the turn loop, and the grading.
 Without `--dry` and without `ANTHROPIC_API_KEY`, the command exits with code 2.
 

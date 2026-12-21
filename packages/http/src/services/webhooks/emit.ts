@@ -7,7 +7,7 @@
 //     insert webhook_deliveries (status pending, next_attempt_at now, the exact payload)
 //     pgmq.send mt_webhook_deliveries { v: 1, restaurantId, deliveryId }
 //
-// A rollback drops both. The worker signs and sends (apps/worker
+// A rollback drops both. The job signs and sends (packages/jobs
 // handlers/webhook-delivery.ts). The sweep (`mt.requeue_due_deliveries`)
 // re-enqueues a delivery whose job was lost.
 //

@@ -1,6 +1,6 @@
 # @mt/http
 
-Services shared by `apps/dashboard`, `apps/api`, and `apps/worker`. One
+Services shared by `apps/dashboard` and `apps/api`. One
 service per use case. The dashboard calls them in process from Server
 Components and Server Actions (ADR-004). The api calls them from Hono
 handlers.

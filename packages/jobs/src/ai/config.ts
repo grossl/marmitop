@@ -1,4 +1,4 @@
-// Worker-only AI configuration (FR-198, 11.operations.md). The dashboard and apps/api never read it.
+// AI configuration (FR-198, 11.operations.md). Only apps/api reads it; the dashboard never does.
 
 export interface AiConfig {
   readonly apiKey: string | null;

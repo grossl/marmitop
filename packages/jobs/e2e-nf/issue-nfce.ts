@@ -2,7 +2,7 @@
 // Gate: NF_E2E=1. Not part of `bun test`.
 //
 //   NF_E2E=1 NF_E2E_BASE_URL=http://localhost:<generation-api port> NF_E2E_API_KEY=nfk_test_… \
-//   MT_ALLOW_PRIVATE_HOSTS=1 bun apps/worker/e2e-nf/issue-nfce.ts
+//   MT_ALLOW_PRIVATE_HOSTS=1 bun packages/jobs/e2e-nf/issue-nfce.ts
 //
 // Exit code 0 means every step passed. A development certificate usually ends in `rejected`;
 // the suite then checks the error mapping instead of authorization (10.testing.md).

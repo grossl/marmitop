@@ -34,6 +34,7 @@ export {
   type QueueMessage,
   type QueueMetrics,
   type QueueName,
+  overdueSeconds,
   queueMetrics,
   readJobs,
   recordKick,

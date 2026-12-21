@@ -1,13 +1,12 @@
 // QueueWorker: runs pgmq jobs (ADR-007, ADR-045, 04.architecture.md "Job framework").
 //
-// Three entry points share `process` (attempt row, retry schedule, archive):
-//   start()          one poll loop per registered queue (the worker app)
+// Two entry points share `process` (attempt row, retry schedule, archive):
 //   runOne(q, id)    claims one message with mt.claim_job and runs it (a kick)
 //   drain(opts)      reads every queue until empty or the deadline (the pg_cron backstop)
 //
-// The poll loop: one loop per registered queue. Each tick reads up to `batchSize` messages
-// with the queue's visibility timeout and runs them through a semaphore shared
-// by all queues (`MT_WORKER_CONCURRENCY`). For each message:
+// Each read (`tick`) takes up to `batchSize` messages with the queue's visibility
+// timeout and runs them through a semaphore shared by all queues
+// (`MT_JOBS_CONCURRENCY`). For each message:
 //
 //   parse payload ─ invalid ─▶ archive, log (no attempt row: no trusted tenant)
 //        │
@@ -39,10 +38,6 @@ export interface QueueWorkerOptions {
   readonly concurrency?: number;
   /** Messages per read. Default: the concurrency. */
   readonly batchSize?: number;
-  /** Pause after an empty read. Default 1000 ms. */
-  readonly idleDelayMs?: number;
-  /** Pause after a failed read (database down). Default 5000 ms. */
-  readonly errorDelayMs?: number;
   /** Milliseconds clock for drain deadlines. Injected in tests. */
   readonly now?: () => number;
   /**
@@ -73,12 +68,11 @@ export interface DrainResult {
 }
 
 export interface WorkerHealth {
-  readonly status: "ok" | "stopping" | "stopped" | "idle";
+  readonly status: "ok" | "stopping" | "stopped";
   readonly queues: readonly QueueName[];
   readonly inFlight: number;
   readonly processed: number;
   readonly failed: number;
-  readonly lastTickAt: string | null;
 }
 
 class Semaphore {
@@ -104,18 +98,14 @@ export class QueueWorker {
   private readonly registry: HandlerRegistry;
   private readonly log: Logger;
   private readonly batchSize: number;
-  private readonly idleDelayMs: number;
-  private readonly errorDelayMs: number;
   private readonly now: () => number;
   private readonly onKicks: ((kicks: readonly Kick[]) => void) | undefined;
   private readonly slots: Semaphore;
   private readonly abort = new AbortController();
   private readonly inFlight = new Set<Promise<void>>();
-  private loops: Promise<void>[] = [];
-  private state: WorkerHealth["status"] = "idle";
+  private state: WorkerHealth["status"] = "ok";
   private processed = 0;
   private failed = 0;
-  private lastTickAt: Date | null = null;
 
   constructor(options: QueueWorkerOptions) {
     const concurrency = Math.max(1, options.concurrency ?? 4);
@@ -123,18 +113,9 @@ export class QueueWorker {
     this.registry = options.registry;
     this.log = options.log;
     this.batchSize = Math.max(1, options.batchSize ?? concurrency);
-    this.idleDelayMs = options.idleDelayMs ?? 1000;
-    this.errorDelayMs = options.errorDelayMs ?? 5000;
     this.now = options.now ?? Date.now;
     this.onKicks = options.onKicks;
     this.slots = new Semaphore(concurrency);
-  }
-
-  start(): void {
-    if (this.state === "ok") return;
-    this.state = "ok";
-    this.loops = this.registry.queues().map((queue) => this.loop(queue));
-    this.log.info("worker started", { queues: this.registry.queues() });
   }
 
   /** Graceful shutdown: no new reads, wait for running jobs. */
@@ -142,10 +123,9 @@ export class QueueWorker {
     if (this.state === "stopped") return;
     this.state = "stopping";
     this.abort.abort();
-    await Promise.all(this.loops);
     await Promise.all([...this.inFlight]);
     this.state = "stopped";
-    this.log.info("worker stopped", { processed: this.processed });
+    this.log.info("jobs stopped", { processed: this.processed });
   }
 
   health(): WorkerHealth {
@@ -155,50 +135,19 @@ export class QueueWorker {
       inFlight: this.inFlight.size,
       processed: this.processed,
       failed: this.failed,
-      lastTickAt: this.lastTickAt?.toISOString() ?? null,
     };
-  }
-
-  private async loop(queue: QueueName): Promise<void> {
-    while (this.state === "ok") {
-      let count = 0;
-      try {
-        count = await this.tick(queue);
-      } catch (error) {
-        this.log.error("queue read failed", { queue, error: (error as Error).message });
-        await this.pause(this.errorDelayMs);
-        continue;
-      }
-      if (count === 0) await this.pause(this.idleDelayMs);
-    }
-  }
-
-  private pause(ms: number): Promise<void> {
-    if (this.abort.signal.aborted) return Promise.resolve();
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      this.abort.signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        { once: true },
-      );
-    });
   }
 
   /** One read and the processing of what it returned. Returns the number of messages read. */
   async tick(queue: QueueName): Promise<number> {
-    this.lastTickAt = new Date();
     const messages = await this.client.read(queue, this.registry.visibilityTimeoutSeconds(queue), this.batchSize);
     await Promise.all(messages.map((m) => this.track(queue, m)));
     return messages.length;
   }
 
   /**
-   * A kick (ADR-045): claims this one message and runs it. A message that a drain, a poll loop, or
-   * another kick holds is left alone, so a job never runs twice at once.
+   * A kick (ADR-045): claims this one message and runs it. A message that a drain or another
+   * kick holds is left alone, so a job never runs twice at once.
    */
   async runOne(queue: QueueName, msgId: number): Promise<RunOneResult> {
     if (this.state === "stopping" || this.state === "stopped") return "stopped";

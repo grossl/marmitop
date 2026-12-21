@@ -33,7 +33,7 @@ export interface ServerConfig {
    * there when it qualifies (FR-172): public https on port 443, or any http URL with
    * `MT_ALLOW_PRIVATE_HOSTS=1` (ADR-021, ADR-042).
    * Kept as given; `checkPublicBaseUrl` decides. Undefined when unset. Required in production
-   * unless `requirePublicUrl: false` (ADR-041).
+   * (ADR-041).
    */
   readonly publicUrl: string | undefined;
   /**
@@ -49,14 +49,6 @@ export type ConfigResult =
   | { readonly ok: false; readonly missing: readonly string[] };
 
 type Env = Readonly<Record<string, string | undefined>>;
-
-export interface ReadServerConfigOptions {
-  /**
-   * Default true. In production a `MT_PUBLIC_URL` that fails FR-172 is refused, so "Ativar webhook"
-   * always has a push target (ADR-041). apps/worker never reads it and passes false.
-   */
-  readonly requirePublicUrl?: boolean;
-}
 
 function tryKek(value: string | undefined): Uint8Array | undefined {
   if (!value) return undefined;
@@ -91,7 +83,7 @@ function readEnvName(value: string | undefined): MtEnv {
   return value === "development" || value === "test" ? value : "production";
 }
 
-export function readServerConfig(env_: Env = process.env, options: ReadServerConfigOptions = {}): ConfigResult {
+export function readServerConfig(env_: Env = process.env): ConfigResult {
   const missing: string[] = [];
   const databaseUrl = env_.DATABASE_URL;
   if (!databaseUrl) missing.push("DATABASE_URL");
@@ -112,7 +104,7 @@ export function readServerConfig(env_: Env = process.env, options: ReadServerCon
   const webnfFake = env_.MT_WEBNF_FAKE === "1";
   if (webnfFake && env === "production") missing.push("MT_WEBNF_FAKE");
   const publicUrl = env_.MT_PUBLIC_URL?.trim() || undefined;
-  if ((options.requirePublicUrl ?? true) && env === "production" && !checkPublicBaseUrl(publicUrl).ok) {
+  if (env === "production" && !checkPublicBaseUrl(publicUrl).ok) {
     missing.push("MT_PUBLIC_URL");
   }
   if (missing.length > 0 || !databaseUrl || !kek) return { ok: false, missing };

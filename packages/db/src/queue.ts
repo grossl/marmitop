@@ -178,7 +178,7 @@ export async function setJobVisibility(
   await tx`select pgmq.set_vt(${queue}::text, ${msgId}::bigint, ${visibilityTimeoutSeconds}::integer)`;
 }
 
-/** Queue depth and age, for the worker's /health (11.operations.md). */
+/** Queue depth and age (11.operations.md). */
 export async function queueMetrics(tx: Tx, queue: QueueName): Promise<QueueMetrics> {
   assertQueue(queue);
   const rows = await tx<
@@ -202,4 +202,18 @@ export async function queueMetrics(tx: Tx, queue: QueueName): Promise<QueueMetri
     oldestMessageAgeSec: row.oldest_msg_age_sec,
     totalMessages: Number(row.total_messages),
   };
+}
+
+/**
+ * Seconds the longest-waiting visible message has been due, or null when none is due (ADR-047).
+ * A message that a running job holds, or a delayed one, is not due.
+ */
+export async function overdueSeconds(tx: Tx, queue: QueueName): Promise<number | null> {
+  assertQueue(queue);
+  const rows = await tx<{ sec: number | null }[]>`
+    select floor(extract(epoch from clock_timestamp() - min(vt)))::int as sec
+    from pgmq.${tx(`q_${queue}`)}
+    where vt <= clock_timestamp()
+  `;
+  return rows[0]?.sec ?? null;
 }
