@@ -136,10 +136,4 @@ describe("readServerConfig", () => {
       expect(readServerConfig({ ...base, MT_ENV: env, MT_PUBLIC_URL: "http://localhost:3101" }).ok).toBe(true);
     }
   });
-
-  test("the worker opts out: requirePublicUrl false accepts a missing MT_PUBLIC_URL in production", () => {
-    const r = readServerConfig({ DATABASE_URL: "postgres://x", MT_KEK: KEK }, { requirePublicUrl: false });
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.config.env).toBe("production");
-  });
 });

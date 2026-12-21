@@ -8,6 +8,8 @@
 // Producers call `sendJob` inside the same transaction as the row the job acts
 // on, so a rollback drops the job too.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { Tx } from "./client";
 
 export const QUEUES = {
@@ -56,6 +58,35 @@ function assertQueue(queue: string): asserts queue is QueueName {
 }
 
 /** Enqueues one message, invisible for `delaySeconds`. Returns the pgmq message id. */
+/** A job enqueued inside a `collectKicks` scope (ADR-045). The caller runs it after commit. */
+export interface Kick {
+  readonly queue: QueueName;
+  readonly msgId: number;
+  readonly delaySeconds: number;
+}
+
+const kickScope = new AsyncLocalStorage<Kick[]>();
+
+/**
+ * Runs `fn` and returns the jobs that `sendJob` enqueued inside it, in order (ADR-045 "Kicks").
+ * Call it around the whole transaction and run the kicks only after `fn` resolves, so a
+ * rolled-back transaction gives no kicks. A message from a rolled-back savepoint can still be
+ * listed; claiming it later finds nothing. Scopes nest: an inner scope keeps its own kicks.
+ */
+export async function collectKicks<T>(fn: () => Promise<T>): Promise<{ result: T; kicks: Kick[] }> {
+  const kicks: Kick[] = [];
+  const result = await kickScope.run(kicks, fn);
+  return { result, kicks };
+}
+
+/**
+ * Records a job that SQL enqueued itself (a `security definer` function that calls `pgmq.send`),
+ * so it is kicked like one from `sendJob`. Outside a `collectKicks` scope it does nothing.
+ */
+export function recordKick(kick: Kick): void {
+  kickScope.getStore()?.push(kick);
+}
+
 export async function sendJob(tx: Tx, queue: QueueName, message: unknown, delaySeconds = 0): Promise<number> {
   assertQueue(queue);
   // `::text::jsonb`: with a bare jsonb cast postgres.js would JSON-encode the
@@ -65,7 +96,9 @@ export async function sendJob(tx: Tx, queue: QueueName, message: unknown, delayS
   `;
   const row = rows[0];
   if (row === undefined) throw new Error(`pgmq.send returned no message id for ${queue}`);
-  return row.msg_id;
+  const msgId = Number(row.msg_id);
+  kickScope.getStore()?.push({ queue, msgId, delaySeconds });
+  return msgId;
 }
 
 /**
@@ -93,6 +126,33 @@ export async function readJobs<T>(
   }));
 }
 
+/**
+ * Claims one message by id and hides it for `visibilityTimeoutSeconds` (`mt.claim_job`, ADR-045).
+ * Null when the message is gone or not visible now (a drain or another kick holds it, or its
+ * delay has not passed). Bumps `read_ct` as `pgmq.read` does.
+ */
+export async function claimJob<T>(
+  tx: Tx,
+  queue: QueueName,
+  msgId: number,
+  visibilityTimeoutSeconds: number,
+): Promise<QueueMessage<T> | null> {
+  assertQueue(queue);
+  const rows = await tx<RawMessageRow[]>`
+    select msg_id, read_ct, enqueued_at, vt, message
+    from mt.claim_job(${queue}::text, ${msgId}::bigint, ${visibilityTimeoutSeconds}::integer)
+  `;
+  const row = rows[0];
+  if (row === undefined) return null;
+  return {
+    msgId: Number(row.msg_id),
+    readCount: row.read_ct,
+    enqueuedAt: row.enqueued_at,
+    visibleAt: row.vt,
+    message: row.message as T,
+  };
+}
+
 /** Moves a message to its archive table. False when it was already gone. */
 export async function archiveJob(tx: Tx, queue: QueueName, msgId: number): Promise<boolean> {
   assertQueue(queue);
@@ -118,7 +178,7 @@ export async function setJobVisibility(
   await tx`select pgmq.set_vt(${queue}::text, ${msgId}::bigint, ${visibilityTimeoutSeconds}::integer)`;
 }
 
-/** Queue depth and age, for the worker's /health (11.operations.md). */
+/** Queue depth and age (11.operations.md). */
 export async function queueMetrics(tx: Tx, queue: QueueName): Promise<QueueMetrics> {
   assertQueue(queue);
   const rows = await tx<
@@ -142,4 +202,18 @@ export async function queueMetrics(tx: Tx, queue: QueueName): Promise<QueueMetri
     oldestMessageAgeSec: row.oldest_msg_age_sec,
     totalMessages: Number(row.total_messages),
   };
+}
+
+/**
+ * Seconds the longest-waiting visible message has been due, or null when none is due (ADR-047).
+ * A message that a running job holds, or a delayed one, is not due.
+ */
+export async function overdueSeconds(tx: Tx, queue: QueueName): Promise<number | null> {
+  assertQueue(queue);
+  const rows = await tx<{ sec: number | null }[]>`
+    select floor(extract(epoch from clock_timestamp() - min(vt)))::int as sec
+    from pgmq.${tx(`q_${queue}`)}
+    where vt <= clock_timestamp()
+  `;
+  return rows[0]?.sec ?? null;
 }

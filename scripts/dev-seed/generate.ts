@@ -25,6 +25,8 @@ import {
   apiKeyPrefix,
   DEV_APP_SERVICE_PASSWORD,
   DEV_DB_URL,
+  DEV_INTERNAL_SECRET,
+  DEV_JOB_DRAIN_URL,
   DEV_KEK_BASE64,
   DEV_USER_PASSWORD,
   devUuid,
@@ -96,7 +98,11 @@ function localWiring(): string {
       "Local wiring",
       "Migration 0001 creates app_service `nologin`; each environment attaches a",
       "password out of band. On the local stack the seed is that out of band.",
-    ) + `alter role app_service with login password ${str(DEV_APP_SERVICE_PASSWORD)};\n`
+    ) +
+    `alter role app_service with login password ${str(DEV_APP_SERVICE_PASSWORD)};\n` +
+    "-- ADR-045: the pg_cron drain calls the local api through pg_net (migration 0035).\n" +
+    `select vault.create_secret(${str(DEV_JOB_DRAIN_URL)}, 'mt_job_drain_url');\n` +
+    `select vault.create_secret(${str(DEV_INTERNAL_SECRET)}, 'mt_internal_secret');\n`
   );
 }
 

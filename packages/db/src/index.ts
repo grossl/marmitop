@@ -25,14 +25,19 @@ export {
 
 export {
   archiveJob,
+  claimJob,
+  collectKicks,
   deleteJob,
+  type Kick,
   QUEUE_NAMES,
   QUEUES,
   type QueueMessage,
   type QueueMetrics,
   type QueueName,
+  overdueSeconds,
   queueMetrics,
   readJobs,
+  recordKick,
   sendJob,
   setJobVisibility,
 } from "./queue";

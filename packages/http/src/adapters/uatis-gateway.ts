@@ -15,6 +15,7 @@
 //   GET  /v1/webhooks/{id}/deliveries?limit=  { data: Delivery[], next_cursor }, newest first
 //   GET  /v1/webhooks/{id}/events?after&limit { data: [{ cursor, id, type, created_at, organization_id, data }],
 //                                             next_cursor }, oldest first; 410 cursor_expired; 404 (ADR-023)
+//   DELETE /v1/connect                        204, or 404 for a key Connect did not make (ADR-046)
 //
 // Failures throw GatewayError. The worker classifies them with
 // `classifyOutboundSend` (sends) or `classifyUpstreamFailure` (reads).
@@ -233,6 +234,16 @@ export class UatisGateway implements WhatsAppGateway {
       return { deleted: true };
     } catch (e) {
       if (e instanceof GatewayError && e.failure.kind === "http" && e.failure.status === 404) return { deleted: false };
+      throw e;
+    }
+  }
+
+  async disconnectConnect(): Promise<{ revoked: boolean }> {
+    try {
+      await this.call("DELETE", "/v1/connect");
+      return { revoked: true };
+    } catch (e) {
+      if (e instanceof GatewayError && e.failure.kind === "http" && e.failure.status === 404) return { revoked: false };
       throw e;
     }
   }

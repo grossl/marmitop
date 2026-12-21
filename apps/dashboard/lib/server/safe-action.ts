@@ -2,9 +2,11 @@ import "server-only";
 
 import { resolveUserContext } from "@mt/http";
 import { unstable_rethrow } from "next/navigation";
+import { after } from "next/server";
 
 import { createActionBuilders } from "@/lib/server/action-core";
 import { requireDeps } from "@/lib/server/deps";
+import { readKickTarget, sendKicks } from "@/lib/server/kicks";
 import { getSessionUser } from "@/lib/server/session";
 
 /**
@@ -33,7 +35,16 @@ export const { memberAction, adminAction } = createActionBuilders({
   rethrowFrameworkError: unstable_rethrow,
   logUnexpected(actionName, error) {
     // Name and error class only: a driver message can carry connection details (NFR-011).
-    console.error("dashboard action failed", { action: actionName, error: error instanceof Error ? error.name : typeof error });
+    console.error("dashboard action failed", {
+      action: actionName,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+  },
+  // ADR-045: after the response, ask the api to run the jobs this action enqueued.
+  onKicks(kicks) {
+    const target = readKickTarget(process.env);
+    if (target === null) return;
+    after(() => sendKicks(kicks, target, console));
   },
 });
 

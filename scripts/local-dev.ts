@@ -28,6 +28,7 @@ import {
   DEV_DASHBOARD_URL,
   DEV_DB_HOST_PORT,
   DEV_DB_URL,
+  DEV_INTERNAL_SECRET,
   DEV_KEK_BASE64,
   DEV_MAILPIT_URL,
   DEV_STUDIO_URL,
@@ -143,16 +144,19 @@ export function buildEnvFiles(env: StackEnv, jwks: string): readonly EnvFileSpec
         ...shared,
         ...jwt,
         `MT_PUBLIC_URL=${DEV_API_PUBLIC_URL}`,
+        `MT_INTERNAL_SECRET=${DEV_INTERNAL_SECRET}`,
         "PORT=3100",
       ],
     },
     {
       relPath: join("apps", "api", ".env"),
-      lines: [...shared, ...jwt, `MT_PUBLIC_URL=${DEV_API_PUBLIC_URL}`, "PORT=3101"],
-    },
-    {
-      relPath: join("apps", "worker", ".env"),
-      lines: [...shared, "MT_WORKER_CONCURRENCY=4", "WORKER_HEALTH_PORT=8181"],
+      lines: [
+        ...shared,
+        ...jwt,
+        `MT_PUBLIC_URL=${DEV_API_PUBLIC_URL}`,
+        `MT_INTERNAL_SECRET=${DEV_INTERNAL_SECRET}`,
+        "PORT=3101",
+      ],
     },
   ];
 }
@@ -248,7 +252,6 @@ function summary(): void {
       `  Mailpit       ${DEV_MAILPIT_URL}`,
       `  Dashboard     ${DEV_DASHBOARD_URL} (bun run --cwd apps/dashboard dev)`,
       `  API           ${DEV_API_PUBLIC_URL} (bun run --cwd apps/api dev)`,
-      "  Worker        health on :8181 (bun run --cwd apps/worker dev)",
       "",
       `Logins (password ${DEV_USER_PASSWORD}):`,
       ...USER_LIST.map((u) => `  ${u.email.padEnd(30)} ${u.role.padEnd(9)} ${u.restaurant.name}`),

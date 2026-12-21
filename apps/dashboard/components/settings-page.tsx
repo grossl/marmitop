@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Bot, Check, Clock3, Copy, CreditCard, KeyRound, Link2, MessageSquareText, Receipt, Save, Settings2 } from "lucide-react";
 import type { AiQuota, AiSettings, ApiKeyListItem, PlanAndUsage, SettingsView, UatisWebhookStatus, WebhookDeliveryView } from "@mt/http";
@@ -45,6 +46,7 @@ import {
   testWhatsAppConnectionAction,
 } from "@/app/(app)/settings/actions";
 import { AiAssistantCard } from "@/components/ai-assistant-card";
+import { uatisConnectOutcomeText } from "@/lib/uatis-connect-state";
 import type { ActionResult } from "@/lib/server/action-core";
 
 const tabs = [
@@ -65,14 +67,37 @@ export function SettingsPage({
   deliveries = [],
   ai,
   uatisWebhook = null,
+  initialTab,
+  uatisOutcome,
+  uatisConnectAvailable = false,
 }: {
   settings: SettingsView;
   plan: PlanAndUsage;
   deliveries?: WebhookDeliveryView[];
   ai: AiSettings & { quota: AiQuota };
   uatisWebhook?: UatisWebhookStatus | null;
+  /** `?tab=`: the Uatis callback lands on "integrations" (ADR-046). */
+  initialTab?: string;
+  /** `?uatis=`: the result of "Conectar com Uatis" (FR-261). */
+  uatisOutcome?: string;
+  uatisConnectAvailable?: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<TabId>("restaurant");
+  const [activeTab, setActiveTab] = useState<TabId>(() =>
+    tabs.some((t) => t.id === initialTab) ? (initialTab as TabId) : "restaurant",
+  );
+
+  // Show the Connect result once, then drop it from the URL so a reload does not repeat it.
+  const router = useRouter();
+  const shownOutcome = useRef(false);
+  useEffect(() => {
+    if (shownOutcome.current) return;
+    shownOutcome.current = true;
+    const outcome = uatisConnectOutcomeText(uatisOutcome);
+    if (!outcome) return;
+    // Next tick: on a fresh load the layout's <Toaster> subscribes after this effect runs.
+    setTimeout(() => (outcome.ok ? toast.success(outcome.text) : toast.error(outcome.text)), 0);
+    router.replace("/settings?tab=integrations", { scroll: false });
+  }, [uatisOutcome, router]);
 
   return (
     <section className="flex h-full min-w-0 flex-1 flex-col bg-background overflow-hidden">
@@ -114,7 +139,12 @@ export function SettingsPage({
             {activeTab === "hours" && <HoursSettings settings={settings} />}
             {activeTab === "messages" && <AutomationSettings settings={settings} />}
             {activeTab === "integrations" && (
-              <IntegrationSettings settings={settings} deliveries={deliveries} uatisWebhook={uatisWebhook} />
+              <IntegrationSettings
+                settings={settings}
+                deliveries={deliveries}
+                uatisWebhook={uatisWebhook}
+                uatisConnectAvailable={uatisConnectAvailable}
+              />
             )}
             {activeTab === "fiscal" && <FiscalSettings settings={settings} />}
             {activeTab === "ai" && <AiAssistantCard ai={ai} />}
@@ -622,14 +652,16 @@ function IntegrationSettings({
   settings,
   deliveries,
   uatisWebhook,
+  uatisConnectAvailable,
 }: {
   settings: SettingsView;
   deliveries: WebhookDeliveryView[];
   uatisWebhook: UatisWebhookStatus | null;
+  uatisConnectAvailable: boolean;
 }) {
   return (
     <div className="space-y-5">
-      <WhatsAppCard state={settings.integrations.whatsapp} />
+      <WhatsAppCard state={settings.integrations.whatsapp} connectAvailable={uatisConnectAvailable} />
       {settings.integrations.whatsapp && <UatisWebhookPanel status={uatisWebhook} />}
       <WebhookCard state={settings.integrations.webhook} />
       {settings.integrations.webhook && <WebhookDeliveriesCard deliveries={deliveries} />}
@@ -638,7 +670,13 @@ function IntegrationSettings({
   );
 }
 
-function WhatsAppCard({ state }: { state: SettingsView["integrations"]["whatsapp"] }) {
+function WhatsAppCard({
+  state,
+  connectAvailable,
+}: {
+  state: SettingsView["integrations"]["whatsapp"];
+  connectAvailable: boolean;
+}) {
   const [form, setForm] = useState({
     baseUrl: state?.baseUrl ?? "",
     phoneNumberId: state?.phoneNumberId ?? "",
@@ -647,6 +685,9 @@ function WhatsAppCard({ state }: { state: SettingsView["integrations"]["whatsapp
   });
   const section = useSection();
   const connected = state !== null;
+  const viaConnect = state?.connectedVia === "uatis_connect";
+  // ADR-046: the manual fields sit under "Avançado"; open when they are the only way, or in use.
+  const [advancedOpen, setAdvancedOpen] = useState(!connectAvailable || (connected && !viaConnect));
   const set = (key: keyof typeof form) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
 
   function submit(e: React.FormEvent) {
@@ -670,9 +711,44 @@ function WhatsAppCard({ state }: { state: SettingsView["integrations"]["whatsapp
 
   return (
     <form onSubmit={submit}>
-      <Card title="WhatsApp (backend-uatis)" description="Canal de mensagens. As chaves são guardadas cifradas e nunca voltam para esta tela.">
+      <Card title="WhatsApp (Uatis)" description="Canal de mensagens. As chaves são guardadas cifradas e nunca voltam para esta tela.">
         <div className="space-y-4">
-          {state && <StatusBadge status={state.status} lastError={state.lastError} />}
+          {state && (
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status={state.status} lastError={state.lastError} />
+              {viaConnect && (
+                <span className="rounded-full bg-primary/10 px-2 py-1 text-xs font-semibold text-primary" data-testid="uatis-connected-via">
+                  Conectado com o Uatis
+                </span>
+              )}
+            </div>
+          )}
+          {connectAvailable && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4">
+              <p className="text-sm text-muted-foreground">
+                {connected
+                  ? "Para trocar o número ou a conta, conecte de novo. A conexão anterior é revogada no Uatis."
+                  : "Entre na sua conta do Uatis e escolha o número do WhatsApp. Não precisa copiar chaves."}
+              </p>
+              <Button asChild>
+                {/* A full navigation: the route sets the state cookie and redirects to Uatis (FR-260). */}
+                <a href="/api/uatis/connect" data-testid="uatis-connect-button">
+                  {connected ? "Conectar de novo com Uatis" : "Conectar com Uatis"}
+                </a>
+              </Button>
+            </div>
+          )}
+          {connectAvailable && (
+            <button
+              type="button"
+              className="text-sm font-medium text-primary hover:underline"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              {advancedOpen ? "Ocultar avançado" : "Avançado: configurar manualmente"}
+            </button>
+          )}
+          {advancedOpen && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="URL do backend-uatis" className="sm:col-span-2" error={section.errors.baseUrl}>
               <Input value={form.baseUrl} onChange={(e) => set("baseUrl")(e.target.value)} placeholder="https://uatis.exemplo.com" />
@@ -689,6 +765,7 @@ function WhatsAppCard({ state }: { state: SettingsView["integrations"]["whatsapp
               error={section.errors.webhookSecret}
             />
           </div>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             {connected && (
               <>
@@ -713,7 +790,10 @@ function WhatsAppCard({ state }: { state: SettingsView["integrations"]["whatsapp
                   variant="outline"
                   disabled={section.pending}
                   onClick={() => {
-                    if (window.confirm("Desconectar o WhatsApp? As chaves guardadas serão apagadas.")) {
+                    const question = viaConnect
+                      ? "Desconectar o WhatsApp? A chave e o webhook serão revogados no Uatis."
+                      : "Desconectar o WhatsApp? As chaves guardadas serão apagadas.";
+                    if (window.confirm(question)) {
                       section.run(() => disconnectWhatsAppAction(undefined), "WhatsApp desconectado.", () =>
                         setForm({ baseUrl: "", phoneNumberId: "", apiKey: "", webhookSecret: "" }),
                       );
@@ -724,7 +804,7 @@ function WhatsAppCard({ state }: { state: SettingsView["integrations"]["whatsapp
                 </Button>
               </>
             )}
-            <SaveButton pending={section.pending} label={connected ? "Salvar e testar" : "Conectar"} />
+            {advancedOpen && <SaveButton pending={section.pending} label={connected ? "Salvar e testar" : "Conectar"} />}
           </div>
         </div>
       </Card>
@@ -778,8 +858,15 @@ function UatisWebhookPanel({ status }: { status: UatisWebhookStatus | null }) {
         <p className="text-sm text-muted-foreground">
           {active ? UATIS_PUSH_EXPLANATION : UATIS_NOT_REGISTERED_EXPLANATION}
         </p>
-        <p className="text-sm text-muted-foreground">{uatisPublicUrlText(status.publicUrl)}</p>
-        {active && (
+        {status.viaConnect ? (
+          <p className="text-sm text-muted-foreground">
+            O webhook foi criado pela conexão com o Uatis e é removido ao desconectar. Ele recebe as mensagens novas; as
+            confirmações de entrega e leitura ainda não chegam por esta conexão.
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">{uatisPublicUrlText(status.publicUrl)}</p>
+        )}
+        {active && !status.viaConnect && (
           <div>
             <Label>Últimas entregas no backend-uatis</Label>
             {status.deliveriesError ? (
@@ -814,6 +901,7 @@ function UatisWebhookPanel({ status }: { status: UatisWebhookStatus | null }) {
             )}
           </div>
         )}
+        {!status.viaConnect && (
         <div className="flex flex-wrap justify-end gap-2">
           {active && (
             <Button
@@ -851,6 +939,7 @@ function UatisWebhookPanel({ status }: { status: UatisWebhookStatus | null }) {
             {active ? "Registrar novamente" : "Ativar webhook"}
           </Button>
         </div>
+        )}
       </div>
     </Card>
   );

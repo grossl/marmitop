@@ -5,6 +5,7 @@ import { mapError } from "@mt/http";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 
+import { kickMiddleware } from "./http/jobs";
 import type { ApiDeps } from "./http/types";
 import { registerRoutes } from "./routes";
 
@@ -20,6 +21,7 @@ export function createApp(deps: ApiDeps): Hono {
       contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
     }),
   );
+  if (deps.jobs) app.use("*", kickMiddleware(deps.jobs));
   registerRoutes(app, deps);
   app.notFound((c) => c.json({ error: { code: "not_found", message: "Route not found." } }, 404));
   app.onError((error, c) => {

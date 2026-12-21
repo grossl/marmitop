@@ -54,6 +54,8 @@ export interface WhatsAppState {
   readonly lastError: string | null;
   readonly apiKey: SecretState;
   readonly webhookSecret: SecretState;
+  /** ADR-046: `uatis_connect` when "Conectar com Uatis" made the key, else `manual`. */
+  readonly connectedVia: "uatis_connect" | "manual";
 }
 
 export interface FiscalState {
@@ -106,6 +108,7 @@ interface WhatsAppRow {
   phone_number_id: string;
   status: IntegrationStatus;
   last_error: string | null;
+  uatis_connect_key_id: string | null;
 }
 
 interface FiscalRow {
@@ -127,7 +130,7 @@ interface FiscalRow {
 
 export async function loadIntegrationsState(tx: Tx, ctx: ServiceContext): Promise<IntegrationsState> {
   const [wa] = await tx<WhatsAppRow[]>`
-    select base_url, api_key_secret_id, webhook_secret_id, phone_number_id, status, last_error
+    select base_url, api_key_secret_id, webhook_secret_id, phone_number_id, status, last_error, uatis_connect_key_id
     from public.integrations_whatsapp where restaurant_id = ${ctx.restaurantId}
   `;
   const [fi] = await tx<FiscalRow[]>`
@@ -172,6 +175,7 @@ export async function loadIntegrationsState(tx: Tx, ctx: ServiceContext): Promis
           lastError: wa.last_error,
           apiKey: state(wa.api_key_secret_id),
           webhookSecret: state(wa.webhook_secret_id),
+          connectedVia: wa.uatis_connect_key_id === null ? "manual" : "uatis_connect",
         }
       : null,
     fiscal: fi
@@ -296,6 +300,10 @@ export const connectWhatsApp = defineService({
         status = 'disconnected',
         last_error = null
     `;
+    // ADR-046, FR-263: a key typed by hand is not the one Connect made.
+    if (input.apiKey !== undefined) {
+      await tx`update public.integrations_whatsapp set uatis_connect_key_id = null where restaurant_id = ${ctx.restaurantId}`;
+    }
     for (const old of oldIds) await deleteSecret(tx, ctx, old.id, old.kind);
 
     const apiKey = input.apiKey ?? (await openSecret(tx, deps, ctx, apiKeyId, "uatis_api_key"));
@@ -335,7 +343,21 @@ export const disconnectWhatsApp = defineService({
   name: "settings.disconnectWhatsApp",
   minRole: "admin",
   input: z.undefined(),
-  run: async ({ tx, ctx }): Promise<{ disconnected: boolean }> => {
+  run: async ({ tx, deps, ctx }): Promise<{ disconnected: boolean }> => {
+    const [current] = await tx<{ base_url: string; api_key_secret_id: string; uatis_connect_key_id: string | null }[]>`
+      select base_url, api_key_secret_id, uatis_connect_key_id from public.integrations_whatsapp
+      where restaurant_id = ${ctx.restaurantId} for update
+    `;
+    // FR-263, ADR-046: revoke the Connect key and its webhook in Uatis, best effort.
+    let revoked: boolean | null = null;
+    if (current?.uatis_connect_key_id) {
+      try {
+        const apiKey = await openSecret(tx, deps, ctx, current.api_key_secret_id, "uatis_api_key");
+        revoked = (await deps.gateways.whatsapp({ baseUrl: current.base_url, apiKey }).disconnectConnect()).revoked;
+      } catch {
+        revoked = false;
+      }
+    }
     const [row] = await tx<{ api_key_secret_id: string; webhook_secret_id: string | null }[]>`
       delete from public.integrations_whatsapp where restaurant_id = ${ctx.restaurantId}
       returning api_key_secret_id, webhook_secret_id
@@ -347,7 +369,7 @@ export const disconnectWhatsApp = defineService({
       action: "integration.whatsapp.disconnect",
       entityType: "integrations_whatsapp",
       entityId: null,
-      context: {},
+      context: revoked === null ? {} : { uatis_connect_revoked: revoked },
     });
     return { disconnected: true };
   },

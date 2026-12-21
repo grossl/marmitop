@@ -40,14 +40,20 @@ export type RecordedCall =
   | { readonly method: "getOrganization" }
   | { readonly method: "createWebhook"; readonly input: CreateWebhookInput }
   | { readonly method: "deleteWebhook"; readonly webhookId: string }
-  | { readonly method: "listWebhookDeliveries"; readonly webhookId: string };
+  | { readonly method: "listWebhookDeliveries"; readonly webhookId: string }
+  | { readonly method: "disconnectConnect" };
 
 /** A webhook registered on the fake (ADR-021). The secret is kept so tests can sign as backend-uatis. */
 export interface FakeWebhook extends CreatedUatisWebhook {
   readonly description: string | null;
 }
 
-export type ManagementMethod = "getOrganization" | "createWebhook" | "deleteWebhook" | "listWebhookDeliveries";
+export type ManagementMethod =
+  | "getOrganization"
+  | "createWebhook"
+  | "deleteWebhook"
+  | "listWebhookDeliveries"
+  | "disconnectConnect";
 
 export interface SimulateInbound {
   /** Customer phone, any format `normalizePhoneE164` accepts. */
@@ -219,6 +225,13 @@ export class FakeGateway implements WhatsAppGateway {
     this.webhooks.set(id, hook);
     this.deliveries.set(id, []);
     return { id: hook.id, mode: hook.mode, url: hook.url, events: hook.events, status: hook.status, secret: hook.secret };
+  }
+
+  /** ADR-046: the fake treats every key as a Connect key; it has no key to revoke. */
+  async disconnectConnect(): Promise<{ revoked: boolean }> {
+    this.calls.push({ method: "disconnectConnect" });
+    this.takeManagementError("disconnectConnect");
+    return { revoked: true };
   }
 
   async deleteWebhook(webhookId: string): Promise<{ deleted: boolean }> {

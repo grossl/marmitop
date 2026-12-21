@@ -112,6 +112,7 @@ describe("scripts/local-dev.ts env files", () => {
         "DATABASE_URL",
         "MT_ALLOW_PRIVATE_HOSTS",
         "MT_ENV",
+        "MT_INTERNAL_SECRET",
         "MT_KEK",
         "MT_LOG_LEVEL",
         "MT_PUBLIC_URL",
@@ -126,20 +127,8 @@ describe("scripts/local-dev.ts env files", () => {
       ].sort(),
     );
     expect(names("api/.env")).toContain("SUPABASE_JWT_JWKS");
-    expect(names("worker/.env")).toEqual(
-      [
-        "DATABASE_URL",
-        "MT_ALLOW_PRIVATE_HOSTS",
-        "MT_ENV",
-        "MT_KEK",
-        "MT_LOG_LEVEL",
-        "MT_UATIS_FAKE",
-        "MT_WEBNF_FAKE",
-        "MT_WORKER_CONCURRENCY",
-        "SUPABASE_URL",
-        "WORKER_HEALTH_PORT",
-      ].sort(),
-    );
+    // ADR-045: the api and the dashboard share the internal job secret.
+    expect(names("api/.env")).toContain("MT_INTERNAL_SECRET");
     const all = files.flatMap((f) => f.lines).join("\n");
     expect(all).not.toContain("never-used");
     expect(all).toContain("DATABASE_URL=postgresql://app_service:");
