@@ -5,7 +5,7 @@
 //   UATIS_E2E=1 MT_API_URL=http://localhost:3101 UATIS_E2E_RESTAURANT_ID=<uuid> \
 //   UATIS_E2E_WEBHOOK_SECRET=<the stored uatis_webhook_secret> \
 //   [UATIS_E2E_ORGANIZATION_ID=<integrations_whatsapp.uatis_organization_id, when set>] \
-//   [UATIS_E2E_FROM=5511999990000] bun apps/worker/e2e-uatis/replay-webhook.ts
+//   [UATIS_E2E_FROM=5511999990000] bun packages/jobs/e2e-uatis/replay-webhook.ts
 //
 // Expect 200, then 200 for the same delivery re-signed (deduplicated by event id), then 401 with
 // a wrong secret. With UATIS_E2E_ORGANIZATION_ID set, also 401 for another organization.

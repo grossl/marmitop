@@ -1,4 +1,4 @@
-// The worker's handler set. P6 adds the `mt_invoice_jobs` handlers (issue, poll,
+// The handler set. P6 adds the `mt_invoice_jobs` handlers (issue, poll,
 // cancel) and P7 the `mt_webhook_deliveries` handler, each with one
 // `registry.register(...)` line here. P10 adds `mt_ai_turns` (ADR-025).
 
@@ -24,7 +24,8 @@ import { DbWebhookDeliveryStore } from "./stores/webhook-delivery-store";
 
 /**
  * The handler set. `model: null` leaves `mt_ai_turns` out, so a process with no Anthropic key
- * never claims an AI turn (it would fail and pause the conversation); another runner takes it.
+ * never claims an AI turn (it would fail and pause the conversation). Development only: production
+ * refuses to start without the key (ADR-047).
  */
 export function buildRegistry(deps: ServiceDeps, log: Logger, model: AssistantModel | null): HandlerRegistry {
   const gatewayFor = deps.gateways.whatsapp.bind(deps.gateways);

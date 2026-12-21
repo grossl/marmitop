@@ -19,26 +19,26 @@ export interface ApiJobs {
   health(): Promise<JobsHealth>;
 }
 
-/** ADR-045, 11.operations.md: alert when no drain started for this long. */
-export const DRAIN_STALE_MS = 120_000;
+/** ADR-047, 11.operations.md: alert when a due job has waited this long. The drain runs every 10 s. */
+export const STALLED_AFTER_SEC = 120;
 
 export interface QueueDepth {
   readonly queue: string;
   readonly length: number;
-  readonly oldestAgeSec: number | null;
+  /** Seconds the longest-waiting due message has waited. Null: nothing is due. */
+  readonly overdueSec: number | null;
 }
 
 export interface JobsHealth {
-  /** False when the api has no ANTHROPIC_API_KEY and leaves mt_ai_turns to the worker. */
+  /** False when the api has no ANTHROPIC_API_KEY and leaves mt_ai_turns alone (development). */
   readonly ai: boolean;
-  readonly lastDrainAt: string | null;
-  /** No drain within DRAIN_STALE_MS (after the first DRAIN_STALE_MS of uptime). */
-  readonly drainStale: boolean;
+  /** A due job waited past STALLED_AFTER_SEC: drains do not arrive, or they fail. */
+  readonly stalled: boolean;
   readonly queues: readonly QueueDepth[];
 }
 
-export function isDrainStale(now: number, startedAt: number, lastDrainAt: number | null): boolean {
-  return now - (lastDrainAt ?? startedAt) > DRAIN_STALE_MS;
+export function isStalled(queues: readonly QueueDepth[]): boolean {
+  return queues.some((q) => q.overdueSec !== null && q.overdueSec > STALLED_AFTER_SEC);
 }
 
 /** Wraps the whole request: kicks from a rolled-back transaction are claimed by nobody. */
@@ -54,13 +54,11 @@ export function singleFlightDrain(
   drain: (options: DrainOptions) => Promise<DrainResult>,
   defer: (task: () => Promise<void>) => void,
   onDone: (result: DrainResult) => void,
-  onStart?: () => void,
 ): (options: DrainOptions) => boolean {
   let running = false;
   return (options) => {
     if (running) return false;
     running = true;
-    onStart?.();
     defer(async () => {
       try {
         onDone(await drain(options));

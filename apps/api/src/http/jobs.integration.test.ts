@@ -32,7 +32,7 @@ function appWithKicks() {
       startDrain: () => true,
       internalSecret: null,
       drainDeadlineMs: 1,
-      health: async () => ({ ai: false, lastDrainAt: null, drainStale: false, queues: [] }),
+      health: async () => ({ ai: false, stalled: false, queues: [] }),
     },
   });
   return { app, scheduled };

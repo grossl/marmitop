@@ -6,7 +6,7 @@ import type { Logger } from "./types";
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
 type Level = keyof typeof LEVELS;
 
-export function createLogger(level: string = "info", service = "worker"): Logger {
+export function createLogger(level: string = "info", service = "jobs"): Logger {
   const min = LEVELS[(level in LEVELS ? level : "info") as Level];
   const emit = (lvl: Level, message: string, fields: Record<string, unknown> = {}) => {
     if (LEVELS[lvl] < min) return;

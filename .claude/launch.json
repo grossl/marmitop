@@ -46,13 +46,6 @@
       "runtimeExecutable": "bun",
       "runtimeArgs": ["run", "--cwd", "../web-nf", "dev"],
       "port": 3000
-    },
-    {
-      "name": "worker",
-      "runtimeExecutable": "bun",
-      "runtimeArgs": ["run", "--cwd", "apps/worker", "dev"],
-      "port": 8181,
-      "url": "http://localhost:8181"
     }
   ]
 }

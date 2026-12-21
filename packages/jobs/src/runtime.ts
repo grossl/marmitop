@@ -1,6 +1,6 @@
 // The in-process job runtime of apps/api (ADR-045 "Kicks", "Drain").
 //
-// One QueueWorker (no poll loop) runs kicks and drains. A kick is a job that a
+// One QueueWorker runs kicks and drains. A kick is a job that a
 // request just enqueued: after commit the request hands its kicks to
 // `schedule`, which defers each one, waits out its delay, and claims it with
 // `runOne`. Jobs that a job enqueues (an AI reply's send, a 5 s relock) are
@@ -43,7 +43,7 @@ export interface JobRuntime {
 
 export function createJobRuntime(options: JobRuntimeOptions): JobRuntime {
   const maxDelay = options.maxKickDelaySeconds ?? MAX_KICK_DELAY_SECONDS;
-  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const schedule = (kicks: readonly Kick[]): void => {
     for (const kick of kicks) {
       if (kick.delaySeconds > maxDelay) continue;

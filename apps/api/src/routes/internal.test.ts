@@ -14,7 +14,7 @@ const quiet = { info() {}, warn() {}, error() {} };
 let scheduled: Kick[][];
 let drains: number;
 let drainFree: boolean;
-let drainStale: boolean;
+let stalled: boolean;
 
 function app(secret: string | null = SECRET) {
   const jobs: ApiJobs = {
@@ -25,7 +25,7 @@ function app(secret: string | null = SECRET) {
     },
     internalSecret: secret,
     drainDeadlineMs: 40_000,
-    health: async () => ({ ai: false, lastDrainAt: null, drainStale, queues: [] }),
+    health: async () => ({ ai: false, stalled, queues: [] }),
   };
   return createApp({
     clock: new FixedClock(new Date()),
@@ -46,7 +46,7 @@ beforeEach(() => {
   scheduled = [];
   drains = 0;
   drainFree = true;
-  drainStale = false;
+  stalled = false;
 });
 
 describe("POST /internal/jobs/run", () => {
@@ -116,12 +116,12 @@ describe("GET /internal/jobs/health", () => {
   const get = (secret: string | null = SECRET) =>
     app().request("/internal/jobs/health", { headers: secret === null ? {} : { [INTERNAL_SECRET_HEADER]: secret } });
 
-  test("200 while drains arrive, 503 when they stopped", async () => {
+  test("200 while jobs run, 503 when a due job waits too long", async () => {
     expect((await get()).status).toBe(200);
-    drainStale = true;
+    stalled = true;
     const res = await get();
     expect(res.status).toBe(503);
-    expect(await res.json()).toMatchObject({ drainStale: true });
+    expect(await res.json()).toMatchObject({ stalled: true });
   });
 
   test("needs the secret", async () => {

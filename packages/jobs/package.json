@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "bun test",
+    "eval:ai": "bun eval/run.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

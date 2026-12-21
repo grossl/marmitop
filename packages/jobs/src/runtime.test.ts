@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { QUEUES } from "@mt/db";
 import { z } from "zod";
 
-import { TrackedDeferrer } from "./framework/defer";
+import { TrackedDeferrer, WaitUntilDeferrer } from "./framework/defer";
 import { MemoryQueue } from "./framework/memory-queue";
 import { HandlerRegistry } from "./framework/registry";
 import type { JobHandler } from "./framework/types";
@@ -111,5 +111,58 @@ describe("TrackedDeferrer", () => {
     });
     await defer.idle();
     expect(order).toEqual(["parent", "child"]);
+  });
+});
+
+// covers ADR-047
+describe("WaitUntilDeferrer", () => {
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  test("the promise it hands over ends after the tasks that the task starts, at any depth", async () => {
+    const held: Promise<unknown>[] = [];
+    const defer = new WaitUntilDeferrer((p) => held.push(p), quiet);
+    const order: string[] = [];
+    defer.defer(async () => {
+      defer.defer(async () => {
+        await sleep(5);
+        defer.defer(async () => {
+          await sleep(5);
+          order.push("grandchild");
+        });
+        order.push("child");
+      });
+      order.push("parent");
+    });
+    expect(held).toHaveLength(1);
+    await held[0];
+    expect(order).toEqual(["parent", "child", "grandchild"]);
+  });
+
+  test("tasks of separate requests do not wait for each other", async () => {
+    const held: Promise<unknown>[] = [];
+    const defer = new WaitUntilDeferrer((p) => held.push(p), quiet);
+    let release: () => void = () => {};
+    defer.defer(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    defer.defer(async () => {});
+    expect(held).toHaveLength(2);
+    await held[1];
+    release();
+    await held[0];
+  });
+
+  test("a failed task is logged and its promise still resolves", async () => {
+    const held: Promise<unknown>[] = [];
+    const errors: string[] = [];
+    const defer = new WaitUntilDeferrer((p) => held.push(p), { ...quiet, error: (m) => errors.push(m) });
+    defer.defer(async () => {
+      throw new Error("boom");
+    });
+    await held[0];
+    expect(errors).toEqual(["deferred task failed"]);
   });
 });

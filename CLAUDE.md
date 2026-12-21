@@ -38,7 +38,7 @@ Source: `.claude/goal.md`.
    tradeoffs, recommendation, choice), then continue.
 6. **Commit and push at every milestone** (completed doc, completed feature,
    green suite). Commit messages name the milestone and cite the spec or ADR,
-   for example `feat(worker): ... per 04.architecture.md, ADR-007`.
+   for example `feat(jobs): ... per 04.architecture.md, ADR-007`.
 
 **Stack is fixed — do not substitute:** Turborepo + Bun, Next.js App Router,
 shadcn/ui, Hono, Supabase (Postgres/Auth/Storage/RLS), pgmq + pg_cron for
@@ -62,7 +62,7 @@ bun run format      # biome format --write .
 # Dev servers — `bun run dev` runs every app via turbo; or one app:
 bun run --cwd apps/dashboard dev   # :3100
 bun run --cwd apps/api dev         # :3101
-bun run --cwd apps/worker dev      # health :8181
+bun run --cwd apps/api build:vercel # production bundle (ADR-047)
 
 # Single test
 bun test packages/core/src/index.test.ts   # one file
@@ -70,7 +70,7 @@ bun test -t "health"                       # by test name
 bun run --cwd packages/core test           # one workspace
 ```
 
-Local ports (ADR-001): dashboard 3100, api 3101, worker health 8181, Supabase
+Local ports (ADR-001): dashboard 3100, api 3101, Supabase
 API/DB/Studio 54421/54422/54423. Siblings: web-nf 3000–3002 + 8080, backend-uatis 3300–3301 (full map in ADR-001).
 
 Test naming: `*.test.ts` (unit), `*.integration.test.ts` (needs a database).
@@ -79,19 +79,19 @@ Test naming: `*.test.ts` (unit), `*.integration.test.ts` (needs a database).
 
 - `apps/dashboard` (`@mt/dashboard`) — Next.js 16 UI, Turbopack, shadcn/ui.
 - `apps/api` (`@mt/api`) — Hono. Public API (API key) and inbound webhooks
-  (`backend-uatis`, `web-nf`). `GET /v1/health`.
-- `apps/worker` (`@mt/worker`) — Bun process running the `@mt/jobs` poll loop.
-  Health server on :8181. Going away per ADR-045.
+  (`backend-uatis`, `web-nf`). `GET /v1/health`. Runs every queued job: right
+  after the request, or when `pg_cron` calls the drain. Production is a Vercel
+  Function (`src/vercel.ts`, ADR-047).
 - `apps/print-agent` (`@mt/print-agent`) — Bun process on the restaurant's
   counter computer. Claims print jobs through the public API and prints
   ESC/POS tickets with `lp -o raw` (ADR-038).
 - `packages/core` — domain logic with zero I/O: totals, status machine,
   business hours, ports.
 - `packages/db` — postgres.js client, RLS context wrapper, row types.
-- `packages/schemas` — Zod schemas shared by api, dashboard, worker.
+- `packages/schemas` — Zod schemas shared by api, dashboard, jobs.
 - `packages/http` — services (one function per use case) shared by api and
   dashboard.
-- `packages/jobs` — job framework (poll loop, `runOne`, `drain`), queue
+- `packages/jobs` — job framework (`runOne`, `drain`), queue
   handlers and stores, Anthropic adapter (ADR-045).
 - `packages/ui` — shadcn/ui components. Import as `@mt/ui/components/button`;
   `cn` lives in `@mt/ui/lib/utils`. The dashboard `globals.css` `@source`s this

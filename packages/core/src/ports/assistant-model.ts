@@ -1,4 +1,4 @@
-// AssistantModel port (ADR-025, FR-198). Adapters: AnthropicAssistantModel (apps/worker), ScriptedAssistantModel.
+// AssistantModel port (ADR-025, FR-198). Adapters: AnthropicAssistantModel (packages/jobs), ScriptedAssistantModel.
 
 export interface AssistantTextBlock {
   readonly type: "text";

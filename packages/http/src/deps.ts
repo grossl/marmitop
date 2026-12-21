@@ -1,8 +1,8 @@
 // packages/http/src/deps.ts
 //
 // The dependency container every service takes as its first argument
-// (04.architecture.md "Ports and adapters"). apps/dashboard, apps/api, and
-// apps/worker each build one per process from `readServerConfig()`; tests
+// (04.architecture.md "Ports and adapters"). apps/dashboard and
+// apps/api each build one per process from `readServerConfig()`; tests
 // build one around the test database (`@mt/http/testing`).
 
 import {
@@ -58,7 +58,7 @@ export interface ServiceDeps {
 export type ServiceDepsOverrides = Partial<Omit<ServiceDeps, "env" | "contextOptions" | "allowPrivateHosts">>;
 
 function gatewaysFor(config: ServerConfig): GatewayFactory {
-  // One fake per process, so a dev "simulate inbound" and the worker's sends
+  // One fake per process, so a dev "simulate inbound" and a job's sends
   // see the same recorded state.
   const fakeWhatsApp = config.uatisFake ? new FakeGateway() : undefined;
   const fakeInvoices = config.webnfFake ? new FakeInvoiceGateway() : undefined;

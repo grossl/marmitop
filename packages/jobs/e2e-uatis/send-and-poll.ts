@@ -3,7 +3,7 @@
 //
 //   UATIS_E2E=1 UATIS_E2E_BASE_URL=http://localhost:3301 UATIS_E2E_API_KEY=obk_test_… \
 //   UATIS_E2E_PHONE_NUMBER_ID=<line> UATIS_E2E_TO=+55… MT_ALLOW_PRIVATE_HOSTS=1 \
-//   bun apps/worker/e2e-uatis/send-and-poll.ts
+//   bun packages/jobs/e2e-uatis/send-and-poll.ts
 //
 // Steps: testConnection, listApprovedTemplates, sendText (201 pending, or a 422
 // outside_service_window that the worker would store), then the poll read from

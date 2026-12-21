@@ -1,6 +1,6 @@
 # ADR-045 — Jobs run in the api, with no worker process
 
-**Status:** accepted · 2026-12-08 · amends ADR-007, ADR-025 · plan: [2026-12-08-ai-without-worker.md](../superpowers/plans/2026-12-08-ai-without-worker.md)
+**Status:** accepted · 2026-12-08 · amended by ADR-047 (Vercel, drain when due, health) · amends ADR-007, ADR-025 · plan: [2026-12-08-ai-without-worker.md](../superpowers/plans/2026-12-08-ai-without-worker.md)
 
 ## Question
 
@@ -30,7 +30,7 @@ Option 3.
 5. **Dashboard jobs** run in the api: the dashboard posts `{ queue, msgId }` to `POST /internal/jobs/run` inside `after()`.
 6. **`packages/jobs` (`@mt/jobs`)** holds the framework, the handlers, the stores, and the Anthropic adapter. Only `apps/api` (and `apps/worker` until phase 5) imports it. The framework offers `runOne(queue, msgId)` and `drain({ deadlineMs })` next to the poll loop; all three share the attempt, retry, and archive code.
 7. **A `defer(fn)` port** runs work after the response. On Bun it tracks the promise so `SIGTERM` waits for it. On Vercel it is `waitUntil`.
-8. **Host.** The api stays on Fly for now. A move to Vercel needs its own ADR (ADR-046) and the owner's choice.
+8. **Host.** The api stays on Fly for now. A move to Vercel needs its own ADR and the owner's choice. (Done: ADR-047.)
 9. **Rollout.** The worker stays deployable for one release after phase 4. The worker and the drain may run at once: pgmq visibility and `mt.claim_job` keep that safe.
 
 ## Consequences

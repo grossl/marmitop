@@ -1,5 +1,5 @@
 // eval:ai (FR-199): runs CASES against the real model on the integration-test database. Costs money.
-// Usage: ANTHROPIC_API_KEY=… bun run --cwd apps/worker eval:ai [--case "<name>"] [--dry]
+// Usage: ANTHROPIC_API_KEY=… bun run --cwd packages/jobs eval:ai [--case "<name>"] [--dry]
 // --dry runs one case with a scripted model: no network, no key. It checks the harness, not the model.
 
 import { AI_TURN_BUDGET_MS, type AssistantModel, ScriptedAssistantModel, type ScriptedStep } from "@mt/core";
