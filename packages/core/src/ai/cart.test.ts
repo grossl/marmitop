@@ -1,9 +1,17 @@
-// covers FR-273, FR-274, FR-184, FR-185
+// covers FR-275, FR-276, FR-278, FR-273, FR-274, FR-184, FR-185
 import { describe, expect, test } from "bun:test";
 
 import { formatBRL } from "../money";
 import type { MenuItemForOrder } from "../order-total";
-import { applyCartPatch, checkCartChange, dropShortChange, emptyCart, missingCartFields, quoteCart } from "./cart";
+import {
+  applyAddressForm,
+  applyCartPatch,
+  checkCartChange,
+  dropShortChange,
+  emptyCart,
+  missingCartFields,
+  quoteCart,
+} from "./cart";
 
 const menu: MenuItemForOrder[] = [
   {
@@ -31,27 +39,63 @@ const menu: MenuItemForOrder[] = [
 
 describe("missingCartFields", () => {
   test("an empty cart misses items and fulfillment", () => {
-    expect(missingCartFields(emptyCart())).toEqual(["items", "fulfillment", "payment_method"]);
+    expect(missingCartFields(emptyCart())).toEqual(["items", "customer_name", "fulfillment", "payment_method"]);
   });
-  test("delivery needs logradouro and bairro, not numero", () => {
+  test("delivery needs a name, logradouro, numero, and bairro (FR-275, FR-276)", () => {
     const cart = applyCartPatch(emptyCart(), {
       lines: [{ menuItemId: "frango", sizeId: "g", quantity: 1, notes: null }],
       fulfillment: "delivery",
     });
-    expect(missingCartFields(cart)).toEqual(["logradouro", "bairro", "payment_method"]);
-    const full = applyCartPatch(cart, { address: { logradouro: "Rua das Flores", bairro: "Centro" } });
+    expect(missingCartFields(cart)).toEqual(["customer_name", "logradouro", "numero", "bairro", "payment_method"]);
+    const full = applyCartPatch(cart, {
+      customerName: "Ana",
+      address: { logradouro: "Rua das Flores", numero: "sem número", bairro: "Centro" },
+    });
+    expect(full.address.numero).toBe("S/N");
     expect(missingCartFields(full)).toEqual(["payment_method"]);
   });
   test("pickup needs no address", () => {
     const cart = applyCartPatch(emptyCart(), {
       lines: [{ menuItemId: "frango", sizeId: "g", quantity: 1, notes: null }],
       fulfillment: "pickup",
+      customerName: "Ana",
     });
     expect(missingCartFields(cart)).toEqual(["payment_method"]);
   });
 });
 
 describe("applyCartPatch", () => {
+  test.each(["+5511999990000", "👍", "  "])("%p is not a name", (customerName) => {
+    expect(applyCartPatch(emptyCart(), { customerName }).customerName).toBeNull();
+    const named = applyCartPatch(emptyCart(), { customerName: "Ana" });
+    expect(applyCartPatch(named, { customerName }).customerName).toBe("Ana");
+  });
+
+  const home = { logradouro: "Rua A", numero: "10", bairro: "Centro", complemento: "Apto 1" };
+
+  test("null address fields keep their value (FR-276)", () => {
+    const cart = applyCartPatch(emptyCart(), { address: home });
+    const next = applyCartPatch(cart, {
+      address: { logradouro: "rua a", numero: "12", bairro: null, complemento: null },
+    });
+    expect(next.address).toEqual({ ...home, logradouro: "rua a", numero: "12" });
+  });
+
+  test("a new street drops the number, neighborhood, and complement of the old one", () => {
+    const cart = applyCartPatch(emptyCart(), { address: home });
+    const next = applyCartPatch(cart, {
+      address: { logradouro: "Rua B", numero: null, bairro: null, complemento: null },
+    });
+    expect(next.address).toEqual({ logradouro: "Rua B", numero: null, bairro: null, complemento: null });
+  });
+
+  test("form answers replace the address, set Entrega, and raise the version (FR-278)", () => {
+    const cart = applyCartPatch(emptyCart(), { address: home, fulfillment: "pickup" });
+    const next = applyAddressForm(cart, { ...home, complemento: null });
+    expect(next).toMatchObject({ fulfillment: "delivery", address: { ...home, complemento: null } });
+    expect(next.version).toBeGreaterThan(cart.version);
+  });
+
   test("raises the version only when something changes", () => {
     const a = applyCartPatch(emptyCart(), { fulfillment: "pickup" });
     expect(a.version).toBe(2);
@@ -121,7 +165,7 @@ describe("payment (FR-273, FR-274)", () => {
       "change",
     );
     const pix = applyCartPatch(emptyCart(), { paymentMethod: "pix" });
-    expect(missingCartFields(pix)).toEqual(["items", "fulfillment"]);
+    expect(missingCartFields(pix)).toEqual(["items", "customer_name", "fulfillment"]);
   });
   test("another method clears the change", () => {
     expect(applyCartPatch(with100, { paymentMethod: "pix" })).toMatchObject({

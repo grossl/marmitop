@@ -59,9 +59,10 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
         },
         address: {
           type: ["object", "null"],
+          description: "The delivery address. Null fields stay as they are. A new street clears the other fields.",
           properties: {
             logradouro: nullableString("Street name. At most 120 characters."),
-            numero: nullableString("House number. At most 20 characters."),
+            numero: nullableString("House number, or 'S/N' when there is none. At most 20 characters."),
             bairro: nullableString("Neighborhood. At most 80 characters."),
             complemento: nullableString("Apartment, block, or reference. At most 80 characters."),
           },
@@ -114,9 +115,9 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
         text: { type: "string", description: "Your message to the customer, from 1 to 1000 characters." },
         buttons: {
           type: "string",
-          enum: ["fulfillment", "payment", "change", "menu"],
+          enum: ["fulfillment", "address", "payment", "change", "menu"],
           description:
-            "fulfillment = Retirada or Entrega. payment = the four payment methods. change = Sem troco. menu = a link to the online menu.",
+            "fulfillment = Retirada or Entrega. address = a form with street, number, neighborhood, and complement. payment = the four payment methods. change = Sem troco. menu = a link to the online menu.",
         },
       },
       required: ["text", "buttons"],

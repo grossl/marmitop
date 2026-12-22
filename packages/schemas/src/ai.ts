@@ -104,6 +104,6 @@ export const emptyToolInputSchema = z.object({}).strict();
 export const replyWithButtonsInputSchema = z
   .object({
     text: z.string().trim().min(1).max(1000),
-    buttons: z.enum(["fulfillment", "payment", "change", "menu"]),
+    buttons: z.enum(["fulfillment", "address", "payment", "change", "menu"]),
   })
   .strict();

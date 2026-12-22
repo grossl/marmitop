@@ -3,6 +3,7 @@
 
 import type { PaymentMethod } from "../fiscal";
 import type { Fulfillment } from "../order-status";
+import { normalizeHouseNumber } from "./address-form";
 import { computeOrderTotal, type MenuItemForOrder, type OrderTotal } from "../order-total";
 
 export interface CartLine {
@@ -31,7 +32,15 @@ export interface CartState {
   readonly version: number;
 }
 
-export type CartField = "items" | "fulfillment" | "logradouro" | "bairro" | "payment_method" | "change";
+export type CartField =
+  | "items"
+  | "customer_name"
+  | "fulfillment"
+  | "logradouro"
+  | "numero"
+  | "bairro"
+  | "payment_method"
+  | "change";
 
 export interface CartChange {
   readonly needed: boolean;
@@ -69,16 +78,36 @@ const clean = (v: string | null | undefined): string | null => {
   return t ? t : null;
 };
 
+/** FR-275: a name has at least one letter. A phone or an emoji is not a name. */
+export function isCustomerName(value: string | null | undefined): value is string {
+  return value != null && /\p{L}/u.test(value);
+}
+
+/** FR-276: null keeps a field, blank text clears it, and a new street drops the fields of the old one. */
+function patchAddress(current: CartAddress, patch: Partial<CartAddress>): CartAddress {
+  const street = patch.logradouro == null ? current.logradouro : clean(patch.logradouro);
+  const moved =
+    current.logradouro !== null && street?.toLocaleLowerCase("pt-BR") !== current.logradouro.toLocaleLowerCase("pt-BR");
+  const base = moved ? EMPTY_ADDRESS : current;
+  const pick = (value: string | null | undefined, kept: string | null) => (value == null ? kept : clean(value));
+  return {
+    logradouro: street,
+    numero: normalizeHouseNumber(pick(patch.numero, base.numero)),
+    bairro: pick(patch.bairro, base.bairro),
+    complemento: pick(patch.complemento, base.complemento),
+  };
+}
+
+/** FR-278: form answers replace the whole address and mean Entrega. */
+export function applyAddressForm(cart: CartState, address: CartAddress): CartState {
+  return applyCartPatch(
+    { ...cart, address: EMPTY_ADDRESS, version: cart.version },
+    { fulfillment: "delivery", address },
+  );
+}
+
 export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
-  const address: CartAddress =
-    patch.address == null
-      ? cart.address
-      : {
-          logradouro: "logradouro" in patch.address ? clean(patch.address.logradouro) : cart.address.logradouro,
-          numero: "numero" in patch.address ? clean(patch.address.numero) : cart.address.numero,
-          bairro: "bairro" in patch.address ? clean(patch.address.bairro) : cart.address.bairro,
-          complemento: "complemento" in patch.address ? clean(patch.address.complemento) : cart.address.complemento,
-        };
+  const address = patch.address == null ? cart.address : patchAddress(cart.address, patch.address);
   const paymentMethod = patch.paymentMethod ?? cart.paymentMethod;
   const cash = paymentMethod === "dinheiro";
   const change = patch.change ?? null;
@@ -86,7 +115,7 @@ export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
     lines: patch.lines == null ? cart.lines : patch.lines.map((l) => ({ ...l, notes: clean(l.notes) })),
     fulfillment: patch.fulfillment ?? cart.fulfillment,
     address,
-    customerName: patch.customerName == null ? cart.customerName : clean(patch.customerName),
+    customerName: isCustomerName(patch.customerName) ? clean(patch.customerName) : cart.customerName,
     paymentMethod,
     changeAnswered: cash && (change !== null || cart.changeAnswered),
     changeForCents: !cash ? null : change !== null ? (change.needed ? change.amountCents : null) : cart.changeForCents,
@@ -99,9 +128,11 @@ export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
 export function missingCartFields(cart: CartState): CartField[] {
   const missing: CartField[] = [];
   if (cart.lines.length === 0) missing.push("items");
+  if (!isCustomerName(cart.customerName)) missing.push("customer_name");
   if (cart.fulfillment === null) missing.push("fulfillment");
   if (cart.fulfillment === "delivery") {
     if (cart.address.logradouro === null) missing.push("logradouro");
+    if (cart.address.numero === null) missing.push("numero");
     if (cart.address.bairro === null) missing.push("bairro");
   }
   if (cart.paymentMethod === null) missing.push("payment_method");

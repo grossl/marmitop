@@ -14,8 +14,10 @@
 //                           ─ timeout / 5xx / broken socket ▶ failed ambiguous
 //                           ─ 4xx (outside window, …) ──────▶ failed <code>
 //                           ─ 422 on buttons ───────────────▶ the same text without buttons, once (FR-265)
+//                           ─ no form, or 404 on it ────────▶ the same text without the form, once (FR-279)
 
 import {
+  ADDRESS_FORM,
   classifyOutboundSend,
   GatewayError,
   type MessageButtons,
@@ -89,8 +91,8 @@ function isRefusedAsInvalid(error: unknown): boolean {
   return (
     error instanceof GatewayError &&
     error.failure.kind === "http" &&
-    error.failure.status === 422 &&
-    error.failure.code === "validation_failed"
+    ((error.failure.status === 422 && error.failure.code === "validation_failed") ||
+      (error.failure.status === 404 && error.failure.code === "form_not_found"))
   );
 }
 
@@ -113,8 +115,25 @@ export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHand
       return gateway.sendTemplate({ to, fromAddress, templateName: name, language });
     }
     if (message.interactive) {
+      let formId: string | undefined;
+      if (message.interactive.kind === "form") {
+        try {
+          formId = await gateway.ensureForm(ADDRESS_FORM);
+        } catch (error) {
+          // FR-279: no message left yet, so the text can go out whatever the error is.
+          const code = error instanceof GatewayError ? error.failure.kind : "unknown";
+          deps.log?.warn("whatsapp.form_unavailable", { message_id: messageId, code });
+          return gateway.sendText({ to, fromAddress, body });
+        }
+      }
       try {
-        return await gateway.sendInteractive({ to, fromAddress, body, buttons: message.interactive });
+        return await gateway.sendInteractive({
+          to,
+          fromAddress,
+          body,
+          buttons: message.interactive,
+          ...(formId === undefined ? {} : { formId }),
+        });
       } catch (error) {
         // FR-265: the customer gets the same text without buttons. Any other error keeps the ADR-017 rules.
         if (!isRefusedAsInvalid(error)) throw error;

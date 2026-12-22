@@ -9,6 +9,7 @@
 // not send automatic messages: the caller runs `runInboundAutomation`
 // (services/whatsapp/automatic.ts) when `duplicate` is false.
 
+import type { CartAddress } from "@mt/core";
 import type { Tx } from "@mt/db";
 
 import { emitEvent } from "../webhooks/emit";
@@ -20,6 +21,8 @@ export interface IngestInboundInput {
   readonly body: string;
   /** The id of the button or row the customer tapped (FR-264). */
   readonly replyId?: string | null;
+  /** The answers of the address form (FR-278). */
+  readonly formAnswers?: CartAddress | null;
   /** The gateway message id. Replays of the same id are ignored. Null stores no id. */
   readonly externalId: string | null;
   /** Used only when the customer is new. Falls back to the phone. */
@@ -79,9 +82,10 @@ export async function ingestInboundMessage(
 
   // Message: idempotent on the gateway id.
   const insertedMessage = await tx<{ id: string }[]>`
-    insert into public.messages (restaurant_id, conversation_id, direction, body, status, external_id, reply_id, created_at)
+    insert into public.messages (restaurant_id, conversation_id, direction, body, status, external_id, reply_id, form_answers, created_at)
     values (${restaurantId}, ${conversationId}, 'in', ${input.body}, 'delivered', ${input.externalId},
-      ${input.replyId ?? null}, ${input.receivedAt})
+      ${input.replyId ?? null}, ${input.formAnswers ? JSON.stringify(input.formAnswers) : null}::text::jsonb,
+      ${input.receivedAt})
     on conflict (restaurant_id, external_id) where external_id is not null do nothing
     returning id
   `;

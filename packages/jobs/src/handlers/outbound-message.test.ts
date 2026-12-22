@@ -1,4 +1,4 @@
-// covers FR-265, FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
+// covers FR-277, FR-279, FR-265, FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
 import { beforeEach, describe, expect, test } from "bun:test";
 import { buttonSet, FakeGateway, GatewayError } from "@mt/core";
 import { QUEUES } from "@mt/db";
@@ -62,14 +62,14 @@ beforeEach(() => {
 const handler = () => createOutboundMessageHandler({ store, gatewayFor: () => gateway });
 
 describe("mt_outbound_messages handler", () => {
-  const withButtons = (): void => {
+  const withButtons = (set: "fulfillment" | "address" = "fulfillment"): void => {
     store.claimResult = {
       kind: "claimed",
       message: {
         to: "+5511999990000",
         body: "Retirada ou Entrega?",
         template: null,
-        interactive: buttonSet("fulfillment"),
+        interactive: buttonSet(set),
       },
       connection: conn,
     };
@@ -87,6 +87,32 @@ describe("mt_outbound_messages handler", () => {
       },
     ]);
     expect(gateway.sentTexts).toHaveLength(0);
+  });
+
+  test("the address form goes out with the id of the gateway form (FR-277)", async () => {
+    withButtons("address");
+    expect(await handler().run(ctx())).toEqual({ kind: "ok" });
+    const [formId] = [...gateway.forms.values()];
+    expect(formId).toBeDefined();
+    expect(gateway.sentInteractives).toMatchObject([{ buttons: buttonSet("address"), formId }]);
+  });
+
+  test.each([
+    ["a member key", GatewayError.http(403, "forbidden")],
+    ["a timeout", GatewayError.timeout()],
+  ])("%s on the form: the text goes out once (FR-279)", async (_name, error) => {
+    withButtons("address");
+    gateway.formError = error;
+    expect(await handler().run(ctx())).toEqual({ kind: "ok" });
+    expect(gateway.sentInteractives).toHaveLength(0);
+    expect(gateway.sentTexts).toHaveLength(1);
+  });
+
+  test("a deleted form at send time: the text goes out once (FR-279)", async () => {
+    withButtons("address");
+    gateway.failNextSend(GatewayError.http(404, "form_not_found"));
+    expect(await handler().run(ctx())).toEqual({ kind: "ok" });
+    expect(gateway.sentTexts).toHaveLength(1);
   });
 
   test("422 validation_failed: the text goes out once, with a warning that has no customer text", async () => {
