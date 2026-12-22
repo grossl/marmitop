@@ -63,18 +63,18 @@ afterAll(async () => db.end());
 
 describe("typing indicator", () => {
   test("goes out once, for the trigger message", async () => {
-    const job = await inbound("ext-1");
+    const job = await inbound("typing-msg-1");
     const model = new ScriptedAssistantModel([
       { tools: [{ name: "search_menu", input: { query: null } }] },
       { text: "Oi! O que vai querer?" },
     ]);
     expect(await runAiTurn(deps, model, job)).toMatchObject({ status: "replied" });
-    expect(gateway.typing).toEqual(["ext-1"]);
+    expect(gateway.typing).toEqual(["typing-msg-1"]);
   });
   test("a failure does not affect the turn, and warns with no customer text", async () => {
     gateway.typingError = GatewayError.http(404, "not_found");
     const warnings: string[][] = [];
-    const out = await runAiTurn(deps, new ScriptedAssistantModel([{ text: "Oi!" }]), await inbound("ext-2"), {
+    const out = await runAiTurn(deps, new ScriptedAssistantModel([{ text: "Oi!" }]), await inbound("typing-msg-2"), {
       onWarning: (...args) => void warnings.push(args),
     });
     expect(out).toMatchObject({ status: "replied" });
@@ -84,7 +84,7 @@ describe("typing indicator", () => {
     gateway.typingDelayMs = 500;
     const warnings: string[][] = [];
     const started = Date.now();
-    await showTypingForTrigger(deps, await inbound("ext-3"), (...args) => void warnings.push(args), 20);
+    await showTypingForTrigger(deps, await inbound("typing-msg-3"), (...args) => void warnings.push(args), 20);
     expect(Date.now() - started).toBeLessThan(400);
     expect(warnings).toEqual([["ai.typing_failed", "timeout"]]);
   });
@@ -99,7 +99,7 @@ describe("typing indicator", () => {
     const [cart] = await db<{ id: string }[]>`
       insert into public.ai_carts (restaurant_id, conversation_id, status, fulfillment, order_id)
       values (${a.restaurantId}, ${a.conversationId}, 'placed', 'pickup', ${a.orderId}) returning id`;
-    const job = await inbound("ext-5", confirmButtonId(cart!.id, 1));
+    const job = await inbound("typing-msg-5", confirmButtonId(cart!.id, 1));
     expect(await runAiTurn(deps, new ScriptedAssistantModel([]), job)).toMatchObject({ status: "silent" });
     expect(gateway.typing).toEqual([]);
   });
