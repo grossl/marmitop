@@ -2,6 +2,7 @@
 // helper: the dev-only "Simulate customer message" control drives `simulateInbound`.
 // It records calls and lets a test script the next response, failure, or delay.
 
+import type { GatewayForm } from "../ai/address-form";
 import { normalizePhoneE164 } from "../br-documents";
 import type { Clock } from "../ports/clock";
 import { systemClock } from "../ports/clock";
@@ -36,6 +37,7 @@ export type RecordedCall =
   | { readonly method: "sendText"; readonly input: SendTextInput }
   | { readonly method: "sendTemplate"; readonly input: SendTemplateInput }
   | { readonly method: "sendInteractive"; readonly input: SendInteractiveInput }
+  | { readonly method: "ensureForm"; readonly name: string }
   | { readonly method: "showTyping"; readonly externalId: string }
   | { readonly method: "listMessages"; readonly input: ListMessagesInput }
   | { readonly method: "listApprovedTemplates" }
@@ -74,6 +76,9 @@ export class FakeGateway implements WhatsAppGateway {
   /** External ids that got a typing indicator (FR-271). */
   readonly typing: string[] = [];
   typingError: Error | null = null;
+  /** Form ids by name (FR-277). */
+  readonly forms = new Map<string, string>();
+  formError: Error | null = null;
   typingDelayMs = 0;
   templates: ApprovedTemplate[] = [];
   organization: UatisOrganization = { id: "00000000-0000-4000-8000-0000000000aa", name: "Fake organization" };
@@ -181,6 +186,14 @@ export class FakeGateway implements WhatsAppGateway {
   async sendInteractive(input: SendInteractiveInput): Promise<SendResult> {
     this.calls.push({ method: "sendInteractive", input });
     return this.send(input.to, input.body, () => this.sentInteractives.push(input), "text");
+  }
+
+  async ensureForm(form: GatewayForm): Promise<string> {
+    this.calls.push({ method: "ensureForm", name: form.name });
+    if (this.formError) throw this.formError;
+    const id = this.forms.get(form.name) ?? crypto.randomUUID();
+    this.forms.set(form.name, id);
+    return id;
   }
 
   async showTyping(externalId: string): Promise<void> {

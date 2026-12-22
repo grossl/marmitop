@@ -7,6 +7,8 @@
 // Routes (backend-uatis docs/06.api-spec.md, packages/http/src/routes):
 //   POST /v1/messages             send text, template, or interactive, 201 { id, status: { state } }
 //   POST /v1/messages/{id}/typing  204, shows "digitando…" and marks the message as read
+//   GET  /v1/forms                 { data: [{ id, name, ... }], next_cursor }
+//   POST /v1/forms                 201 { id, ... }, needs an admin key; 409 conflict for a used name
 //   GET  /v1/messages             { data, next_cursor }, newest first
 //   GET  /v1/templates/approved   { data: [{ name, language, ... }], next_cursor }
 //   GET  /v1/organizations/current            { id, name, slug, role, created_at }       (ADR-021)
@@ -30,6 +32,7 @@ import {
   type CreatedUatisWebhook,
   type CreateWebhookInput,
   GatewayError,
+  type GatewayForm,
   type GatewayMessage,
   type ListMessagesInput,
   type ListMessagesResult,
@@ -56,6 +59,7 @@ export interface UatisGatewayOptions {
 
 /** backend-uatis `MAX_PAGE_LIMIT`. */
 const MAX_LIMIT = 100;
+const MAX_FORM_PAGES = 5;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -174,6 +178,35 @@ export class UatisGateway implements WhatsAppGateway {
 
   sendInteractive(input: SendInteractiveInput): Promise<SendResult> {
     return this.send(buildUatisSendInteractiveBody(input));
+  }
+
+  private async findForm(name: string): Promise<string | null> {
+    let cursor: string | null = null;
+    for (let page = 0; page < MAX_FORM_PAGES; page++) {
+      const body = await this.get("/v1/forms", { limit: String(MAX_LIMIT), ...(cursor ? { cursor } : {}) });
+      if (!isRecord(body) || !Array.isArray(body.data)) throw GatewayError.network();
+      const found = body.data.filter(isRecord).find((f) => f.name === name && typeof f.id === "string");
+      if (found) return found.id as string;
+      cursor = typeof body.next_cursor === "string" ? body.next_cursor : null;
+      if (cursor === null) break;
+    }
+    return null;
+  }
+
+  async ensureForm(form: GatewayForm): Promise<string> {
+    const existing = await this.findForm(form.name);
+    if (existing !== null) return existing;
+    try {
+      const { json } = await this.call("POST", "/v1/forms", form);
+      if (!isRecord(json) || typeof json.id !== "string") throw GatewayError.network();
+      return json.id;
+    } catch (e) {
+      // Another send created it between the two calls.
+      const taken = e instanceof GatewayError && e.failure.kind === "http" && e.failure.status === 409;
+      const id = taken ? await this.findForm(form.name) : null;
+      if (id === null) throw e;
+      return id;
+    }
   }
 
   async showTyping(externalId: string): Promise<void> {

@@ -338,6 +338,8 @@ export interface MessageRow {
   interactive: unknown;
   /** The id of the button or list row the customer tapped (FR-264, migration 0038). */
   reply_id: string | null;
+  /** The address from a form reply, until a turn copies it to the cart (FR-278, migration 0039). */
+  form_answers: unknown;
   /** Set by the send consumer right before the call; at-most-once (ADR-017 #4, migration 0015). */
   send_claimed_at: Date | null;
   error_code: string | null;

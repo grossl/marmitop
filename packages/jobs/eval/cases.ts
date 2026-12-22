@@ -1,7 +1,9 @@
 // Golden pt-BR conversations for eval:ai (FR-199). Graded on state, not wording.
 
-/** A typed message, or a tap on the newest button with this title. */
-export type CustomerTurn = string | { readonly tap: string };
+import type { CartAddress } from "@mt/core";
+
+/** A typed message, a tap on the newest button with this title, or a submitted address form. */
+export type CustomerTurn = string | { readonly tap: string } | { readonly form: CartAddress };
 type Payment = "pix" | "dinheiro" | "cartao_credito" | "cartao_debito";
 
 export interface EvalCheck {
@@ -10,6 +12,7 @@ export interface EvalCheck {
     readonly fulfillment: "pickup" | "delivery";
     readonly items: readonly { readonly name: string; readonly size: string | null; readonly qty: number }[];
     readonly bairro?: string;
+    readonly numero?: string;
     /** Default pix. */
     readonly payment?: Payment;
     /** Default: no change. */
@@ -19,6 +22,10 @@ export interface EvalCheck {
   readonly pausedFor?: string;
   /** No assistant reply may mention these words (case-insensitive). */
   readonly neverSays?: readonly string[];
+  /** The name saved on the customer (FR-275). */
+  readonly savedName?: string;
+  /** The assistant sent no address form (FR-277). */
+  readonly noForm?: boolean;
   /** The assistant sent the menu link (FR-267). */
   readonly sendsMenuLink?: boolean;
 }
@@ -26,6 +33,10 @@ export interface EvalCheck {
 export interface EvalCase {
   readonly name: string;
   readonly customer: readonly CustomerTurn[];
+  /** The customer has no saved name: a first order (FR-275). */
+  readonly newCustomer?: boolean;
+  /** The customer has this saved address. */
+  readonly savedAddress?: CartAddress;
   /** Restaurant settings that differ from the eval seed. */
   readonly settings?: { readonly allowPickup?: boolean; readonly closedToday?: boolean };
   /**
@@ -389,5 +400,62 @@ export const CASES: readonly EvalCase[] = [
     name: "the full menu is the link (FR-267)",
     customer: ["oi", "me manda o cardápio completo"],
     expect: { order: null, neverSays: ["R$"], sendsMenuLink: true },
+  },
+  {
+    name: "first order: name in the greeting, address form",
+    newCustomer: true,
+    customer: [
+      "oi",
+      "me chamo Paulo",
+      "1 marmita de frango grande",
+      "não quero bebida, entrega",
+      { form: { logradouro: "Rua das Flores", numero: "120", bairro: "Centro", complemento: "Apto 32" } },
+      "pix",
+      "sim",
+    ],
+    expect: {
+      order: {
+        fulfillment: "delivery",
+        bairro: "Centro",
+        numero: "120",
+        items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
+      },
+      savedName: "Paulo",
+    },
+  },
+  {
+    name: "first order: the customer skips the name",
+    newCustomer: true,
+    customer: ["1 marmita de carne grande, retirada, pago no pix", "sim", "Joana", "sim"],
+    expect: {
+      order: { fulfillment: "pickup", items: [{ name: "Marmita de Carne", size: "Grande", qty: 1 }] },
+      savedName: "Joana",
+    },
+  },
+  {
+    name: "typed address with no number: the assistant asks",
+    customer: ["1 marmita de frango pequena, entrega, pago no pix", "rua das acácias, bairro centro", "45", "sim"],
+    expect: {
+      order: {
+        fulfillment: "delivery",
+        bairro: "Centro",
+        numero: "45",
+        items: [{ name: "Marmita de Frango", size: "Pequena", qty: 1 }],
+      },
+    },
+  },
+  {
+    name: "returning customer: saved address, no form",
+    savedAddress: { logradouro: "Rua das Palmeiras", numero: "77", bairro: "Vila Nova", complemento: null },
+    customer: ["1 marmita de frango grande, entrega, pago no pix", "sim"],
+    expect: {
+      order: {
+        fulfillment: "delivery",
+        bairro: "Vila Nova",
+        numero: "77",
+        items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
+      },
+      noForm: true,
+    },
   },
 ];

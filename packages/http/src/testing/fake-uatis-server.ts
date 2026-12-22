@@ -129,6 +129,7 @@ export class FakeUatisServer {
   apiKeyRole: "member" | "admin" | "owner" = "admin";
   readonly webhooks = new Map<string, FakeUatisWebhook>();
   readonly deliveries: FakeUatisDelivery[] = [];
+  readonly forms: { id: string; name: string; definition: unknown }[] = [];
   /** Every envelope rendered for a webhook, in order (the bytes a push would carry). */
   readonly pushBodies: string[] = [];
   private readonly scripts: { match: string; script: FakeUatisScript }[] = [];
@@ -285,6 +286,15 @@ export class FakeUatisServer {
         created_at: "2026-01-01T00:00:00.000Z",
       });
     }
+    if (url.pathname === "/v1/forms") {
+      if (req.method === "GET") return Response.json({ data: this.forms, next_cursor: null });
+      if (this.apiKeyRole === "member") return error(403, "forbidden", "This route needs the admin role.");
+      const form = body as { name: string; definition: unknown };
+      if (this.forms.some((f) => f.name === form.name)) return error(409, "conflict", "The name is taken.");
+      const created = { id: randomUUID(), name: form.name, definition: form.definition };
+      this.forms.push(created);
+      return Response.json({ ...created, version: 1 }, { status: 201 });
+    }
     const hookPath = /^\/v1\/webhooks(?:\/([^/]+))?(\/deliveries)?$/.exec(url.pathname);
     if (hookPath) {
       if (this.apiKeyRole === "member") return error(403, "forbidden", "This route needs the admin role.");
@@ -390,7 +400,7 @@ export class FakeUatisServer {
       from_address?: unknown;
       text?: { body?: unknown };
       template?: { name?: unknown };
-      interactive?: { body?: unknown };
+      interactive?: { body?: unknown; kind?: unknown; form_id?: unknown };
     };
     if (typeof b.to !== "string" || !/^\+?[1-9]\d{7,14}$/.test(b.to)) {
       return error(422, "validation_failed", "Must be E.164.");
@@ -404,6 +414,9 @@ export class FakeUatisServer {
         (r) => r.direction === "in" && r.contact_address === b.to && Date.parse(r.created_at) > cutoff,
       );
       if (!inbound) return error(422, "outside_service_window", "The 24-hour customer service window is closed.");
+    }
+    if (b.interactive?.kind === "form" && !this.forms.some((f) => f.id === b.interactive?.form_id)) {
+      return error(404, "form_not_found", "No form with this id.");
     }
     const content =
       b.text !== undefined
