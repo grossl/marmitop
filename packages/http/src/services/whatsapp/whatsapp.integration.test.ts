@@ -1,4 +1,4 @@
-// covers FR-039, FR-102, FR-104, FR-105, FR-106, FR-110, FR-111, FR-112, FR-114, FR-117, FR-118, NFR-001, ADR-014, ADR-015
+// covers FR-039, FR-102, FR-104, FR-105, FR-106, FR-110, FR-111, FR-112, FR-114, FR-117, FR-118, FR-264, NFR-001, ADR-014, ADR-015
 // Needs the local stack (`bun run dev:stack`) or TEST_DATABASE_URL.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { FixedClock, type GatewayMessage, signWebhook } from "@mt/core";
@@ -35,6 +35,7 @@ function inbound(over: Partial<GatewayMessage> = {}): GatewayMessage {
     direction: "in",
     body: "Oi, tem marmita?",
     contentType: "text",
+    replyId: null,
     status: "delivered",
     contactAddress: nextPhone(),
     createdAt: new Date(NOW.getTime() - 5_000),
@@ -97,6 +98,13 @@ afterAll(async () => {
 });
 
 describe("applyGatewayMessage (webhook and poll)", () => {
+  test("a tap stores its title and its reply id (FR-264)", async () => {
+    const m = inbound({ body: "Retirada", contentType: "reply", replyId: "mt:pickup" });
+    await apply(m);
+    const [row] = await db<{ body: string; reply_id: string | null }[]>`
+      select body, reply_id from public.messages where restaurant_id = ${a.restaurantId} and external_id = ${m.externalId}`;
+    expect(row).toEqual({ body: "Retirada", reply_id: "mt:pickup" });
+  });
   test("a new phone creates customer, conversation, inbound row, and the welcome message (FR-105, FR-110)", async () => {
     const m = inbound();
     const r = await apply(m);

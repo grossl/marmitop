@@ -16,7 +16,9 @@ export interface GatewayMessage {
   readonly conversationExternalId: string | null;
   readonly direction: MessageDirection;
   readonly body: string;
-  readonly contentType: "text" | "location" | "unsupported";
+  readonly contentType: "text" | "location" | "reply" | "unsupported";
+  /** The id of the button or list row the customer tapped (FR-264). Data, not proof. Null otherwise. */
+  readonly replyId: string | null;
   /** Null when backend-uatis sent a state Marmitop does not know. Callers leave the stored status alone. */
   readonly status: MessageStatus | null;
   /** E.164 when it can be normalized; the raw value otherwise; null when absent. */
@@ -140,6 +142,30 @@ function locationOf(content: unknown): string | null {
   return body.length > MESSAGE_BODY_MAX ? body.slice(0, MESSAGE_BODY_MAX) : body;
 }
 
+/** `messages.reply_id` holds 1-256 characters (05.data-model.md). */
+export const REPLY_ID_MAX = 256;
+
+/**
+ * A tap (FR-264): `interactive` with `button_reply` or `list_reply`, or a template quick reply
+ * (`button`, text only). A form reply (`nfm_reply`) or a reply with no title gives null.
+ */
+function replyOf(content: unknown): { readonly title: string; readonly id: string | null } | null {
+  if (!isRecord(content) || content.type !== "data" || !isRecord(content.data)) return null;
+  const data = content.data;
+  if (content.kind === "button") {
+    const title = str(data.text)?.trim();
+    return title ? { title: title.slice(0, MESSAGE_BODY_MAX), id: null } : null;
+  }
+  if (content.kind !== "interactive") return null;
+  const reply =
+    data.type === "button_reply" ? data.button_reply : data.type === "list_reply" ? data.list_reply : undefined;
+  if (!isRecord(reply)) return null;
+  const title = str(reply.title)?.trim();
+  if (!title) return null;
+  const id = str(reply.id);
+  return { title: title.slice(0, MESSAGE_BODY_MAX), id: id !== null && id.length <= REPLY_ID_MAX ? id : null };
+}
+
 /** Map one backend-uatis message (webhook `data.message` or a poll item). */
 export function mapUatisMessage(raw: unknown): GatewayMessage {
   if (!isRecord(raw)) throw invalid("message", "Expected an object.");
@@ -149,13 +175,16 @@ export function mapUatisMessage(raw: unknown): GatewayMessage {
   if (direction !== "in" && direction !== "out") throw invalid("message.direction", 'Expected "in" or "out".');
   const textBody = textOf(raw.content);
   const locationBody = textBody === null ? locationOf(raw.content) : null;
+  const reply = textBody === null && locationBody === null ? replyOf(raw.content) : null;
   const address = str(raw.contact_address);
   return {
     externalId,
     conversationExternalId: str(raw.conversation_id),
     direction,
-    body: textBody ?? locationBody ?? UNSUPPORTED_MEDIA_BODY,
-    contentType: textBody !== null ? "text" : locationBody !== null ? "location" : "unsupported",
+    body: textBody ?? locationBody ?? reply?.title ?? UNSUPPORTED_MEDIA_BODY,
+    contentType:
+      textBody !== null ? "text" : locationBody !== null ? "location" : reply !== null ? "reply" : "unsupported",
+    replyId: reply?.id ?? null,
     status: mapStatus(raw.status),
     contactAddress: address ? (normalizePhoneE164(address) ?? address) : null,
     createdAt: date(raw.created_at, "message.created_at"),

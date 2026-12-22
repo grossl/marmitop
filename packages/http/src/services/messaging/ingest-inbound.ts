@@ -18,6 +18,8 @@ export interface IngestInboundInput {
   /** E.164. */
   readonly phone: string;
   readonly body: string;
+  /** The id of the button or row the customer tapped (FR-264). */
+  readonly replyId?: string | null;
   /** The gateway message id. Replays of the same id are ignored. Null stores no id. */
   readonly externalId: string | null;
   /** Used only when the customer is new. Falls back to the phone. */
@@ -77,8 +79,9 @@ export async function ingestInboundMessage(
 
   // Message: idempotent on the gateway id.
   const insertedMessage = await tx<{ id: string }[]>`
-    insert into public.messages (restaurant_id, conversation_id, direction, body, status, external_id, created_at)
-    values (${restaurantId}, ${conversationId}, 'in', ${input.body}, 'delivered', ${input.externalId}, ${input.receivedAt})
+    insert into public.messages (restaurant_id, conversation_id, direction, body, status, external_id, reply_id, created_at)
+    values (${restaurantId}, ${conversationId}, 'in', ${input.body}, 'delivered', ${input.externalId},
+      ${input.replyId ?? null}, ${input.receivedAt})
     on conflict (restaurant_id, external_id) where external_id is not null do nothing
     returning id
   `;

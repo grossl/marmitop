@@ -86,6 +86,7 @@ export async function applyGatewayMessage(
   const ingest = await ingestInboundMessage(tx, restaurantId, {
     phone: message.contactAddress,
     body: message.body,
+    replyId: message.replyId,
     externalId: message.externalId,
     receivedAt: message.createdAt,
   });
