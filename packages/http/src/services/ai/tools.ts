@@ -12,12 +12,15 @@ import {
   type CartChange,
   checkCartChange,
   checkPlaceOrder,
+  CONFIRM_ID_PREFIX,
+  confirmButtonId,
   dropShortChange,
   formatBRL,
   menuLinkButton,
   missingCartFields,
   quoteCart,
   renderOrderSummary,
+  summaryButtons,
 } from "@mt/core";
 import type { Tx } from "@mt/db";
 import {
@@ -245,6 +248,8 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
     body,
     aiRunId: scope.runId,
     at: now,
+    // The id holds the version that the update below writes to summary_version.
+    interactive: summaryButtons(cart.id, cart.state.version, body),
   });
   await tx`
     update public.ai_carts set summary_message_id = ${messageId}, summary_version = version, summary_sent_at = ${now}
@@ -283,11 +288,14 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     return fail("not_confirmed", "Send the summary and wait for the customer.");
   }
 
+  // FR-270: a tap on an old Confirmar button is not a confirmation. A typed answer counts as before.
   const [after] = await tx<{ n: number }[]>`
     select count(*)::int as n from public.messages m
     join public.messages s on s.id = ${cart.summaryMessageId} and s.restaurant_id = m.restaurant_id
     where m.restaurant_id = ${scope.restaurantId} and m.conversation_id = ${scope.conversationId}
       and m.direction = 'in' and m.created_at > s.created_at
+      and (m.reply_id is null or not starts_with(m.reply_id, ${CONFIRM_ID_PREFIX})
+        or m.reply_id = ${confirmButtonId(cart.id, cart.state.version)})
   `;
   const guard = checkPlaceOrder({
     status: cart.status,

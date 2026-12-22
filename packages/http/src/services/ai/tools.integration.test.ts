@@ -1,6 +1,6 @@
-// covers FR-265, FR-266, FR-267, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
+// covers FR-265, FR-266, FR-267, FR-268, FR-270, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { buttonSet, FixedClock } from "@mt/core";
+import { buttonSet, confirmButtonId, FixedClock } from "@mt/core";
 import { type Db, withRestaurantContext } from "@mt/db";
 import { createTestDb, type RestaurantFixture, seedRestaurant } from "@mt/db/test-harness";
 
@@ -27,9 +27,9 @@ const run = (name: string, input: unknown, s: AiToolScope = scope) =>
   );
 const json = (c: string) => JSON.parse(c) as Record<string, unknown>;
 
-async function inbound(body: string, at: Date): Promise<void> {
-  await db`insert into public.messages (restaurant_id, conversation_id, direction, body, status, created_at)
-           values (${a.restaurantId}, ${a.conversationId}, 'in', ${body}, 'delivered', ${at})`;
+async function inbound(body: string, at: Date, replyId: string | null = null): Promise<void> {
+  await db`insert into public.messages (restaurant_id, conversation_id, direction, body, status, reply_id, created_at)
+           values (${a.restaurantId}, ${a.conversationId}, 'in', ${body}, 'delivered', ${replyId}, ${at})`;
 }
 
 beforeAll(async () => {
@@ -660,5 +660,52 @@ describe("reply_with_buttons (FR-265..FR-267)", () => {
   test("the text has 1 to 1,000 characters", async () => {
     for (const text of ["", "x".repeat(1001)])
       expect(await run("reply_with_buttons", { text, buttons: "menu" })).toMatchObject({ errorCode: "invalid_input" });
+  });
+});
+
+describe("summary buttons and stale taps (FR-268, FR-270)", () => {
+  const openCart = async () =>
+    (
+      await db<{ id: string; version: number; summary_version: number | null }[]>`
+      select id, version, summary_version from public.ai_carts
+      where conversation_id = ${a.conversationId} and status = 'open'`
+    )[0]!;
+  const summary = async () =>
+    (
+      await db<{ interactive: { buttons: { id: string; title: string }[] } | null }[]>`
+      select interactive from public.messages where ai_run_id = ${scope.runId} order by created_at desc, id desc limit 1`
+    )[0]!;
+  const later = new Date(NOW.getTime() + 1000);
+
+  test("the summary carries Confirmar with the cart id and summary version", async () => {
+    await run("update_cart", cartInput("pickup"));
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    const cart = await openCart();
+    expect(cart.summary_version).toBe(cart.version);
+    expect((await summary()).interactive?.buttons).toEqual([
+      { id: confirmButtonId(cart.id, cart.version), title: "Confirmar" },
+      { id: "mt:edit", title: "Alterar" },
+      { id: "mt:attendant", title: "Atendente" },
+    ]);
+  });
+  test("a long summary goes out as text", async () => {
+    const line = { menu_item_id: a.menuItemId, size_id: a.menuItemSizeId, quantity: 1, notes: "x".repeat(140) };
+    await run("update_cart", { ...cartInput("pickup"), items: Array.from({ length: 8 }, () => line) });
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    expect((await summary()).interactive).toBeNull();
+  });
+  test("an old Confirmar does not confirm a new summary; the current one does", async () => {
+    await run("update_cart", cartInput("pickup"));
+    await run("send_order_summary", {});
+    const old = await openCart();
+    const more = cartInput("pickup");
+    more.items[0]!.quantity = 3;
+    await run("update_cart", more);
+    await run("send_order_summary", {});
+    await inbound("Confirmar", later, confirmButtonId(old.id, old.version));
+    expect(await run("place_order", {})).toMatchObject({ ok: false, errorCode: "not_confirmed" });
+    const now = await openCart();
+    await inbound("Confirmar", later, confirmButtonId(now.id, now.version));
+    expect((await run("place_order", {})).ok).toBe(true);
   });
 });
