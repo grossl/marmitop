@@ -5,6 +5,7 @@
 // A double-size line holds half the columns.
 
 import { formatBRL } from "../money";
+import { PAYMENT_LABELS } from "../payment-labels";
 
 export interface TicketLine {
   readonly text: string;
@@ -53,13 +54,6 @@ export interface OrderTicketInput {
 
 /** 80 mm paper, font A. */
 export const TICKET_COLUMNS = 48;
-
-const PAYMENT_LABELS: Record<TicketPaymentMethod, string> = {
-  pix: "Pix",
-  dinheiro: "Dinheiro",
-  cartao_credito: "Cartão de crédito",
-  cartao_debito: "Cartão de débito",
-};
 
 const SOURCE_LABELS: Record<TicketSource, string> = {
   counter: "Balcão",

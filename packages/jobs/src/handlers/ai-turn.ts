@@ -8,11 +8,12 @@ import { QUEUES } from "@mt/db";
 import { type AiTurnOutcome, type AiTurnSignals, runAiTurn, type ServiceDeps } from "@mt/http";
 import { type AiTurnJob, aiTurnJobSchema } from "@mt/schemas";
 
-import type { JobHandler } from "../framework/types";
+import type { JobHandler, Logger } from "../framework/types";
 
 export interface AiTurnHandlerDeps {
   readonly serviceDeps: ServiceDeps;
   readonly model: AssistantModel;
+  readonly log?: Logger;
   /** Injected in tests. */
   readonly runTurn?: (
     deps: ServiceDeps,
@@ -39,7 +40,11 @@ export function createAiTurnHandler(deps: AiTurnHandlerDeps): JobHandler<AiTurnJ
       // The turn ends before its claim goes stale (AI_TURN_BUDGET_MS < AI_TURN_STALE_MS) or on shutdown.
       // The two signals stay separate so runAiTurn can retry a shutdown and fail a budget abort.
       const budget = AbortSignal.timeout(AI_TURN_BUDGET_MS);
-      const outcome = await runTurn(deps.serviceDeps, deps.model, payload, { budget, shutdown: signal });
+      const outcome = await runTurn(deps.serviceDeps, deps.model, payload, {
+        budget,
+        shutdown: signal,
+        onWarning: (event, errorCode) => deps.log?.warn(event, { error_code: errorCode }),
+      });
       if (outcome.kind === "retry")
         return {
           kind: "retry",

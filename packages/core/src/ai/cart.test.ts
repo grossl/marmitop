@@ -1,9 +1,9 @@
-// covers FR-184, FR-185
+// covers FR-273, FR-274, FR-184, FR-185
 import { describe, expect, test } from "bun:test";
 
 import { formatBRL } from "../money";
 import type { MenuItemForOrder } from "../order-total";
-import { applyCartPatch, emptyCart, missingCartFields, quoteCart } from "./cart";
+import { applyCartPatch, checkCartChange, dropShortChange, emptyCart, missingCartFields, quoteCart } from "./cart";
 
 const menu: MenuItemForOrder[] = [
   {
@@ -31,23 +31,23 @@ const menu: MenuItemForOrder[] = [
 
 describe("missingCartFields", () => {
   test("an empty cart misses items and fulfillment", () => {
-    expect(missingCartFields(emptyCart())).toEqual(["items", "fulfillment"]);
+    expect(missingCartFields(emptyCart())).toEqual(["items", "fulfillment", "payment_method"]);
   });
   test("delivery needs logradouro and bairro, not numero", () => {
     const cart = applyCartPatch(emptyCart(), {
       lines: [{ menuItemId: "frango", sizeId: "g", quantity: 1, notes: null }],
       fulfillment: "delivery",
     });
-    expect(missingCartFields(cart)).toEqual(["logradouro", "bairro"]);
+    expect(missingCartFields(cart)).toEqual(["logradouro", "bairro", "payment_method"]);
     const full = applyCartPatch(cart, { address: { logradouro: "Rua das Flores", bairro: "Centro" } });
-    expect(missingCartFields(full)).toEqual([]);
+    expect(missingCartFields(full)).toEqual(["payment_method"]);
   });
   test("pickup needs no address", () => {
     const cart = applyCartPatch(emptyCart(), {
       lines: [{ menuItemId: "frango", sizeId: "g", quantity: 1, notes: null }],
       fulfillment: "pickup",
     });
-    expect(missingCartFields(cart)).toEqual([]);
+    expect(missingCartFields(cart)).toEqual(["payment_method"]);
   });
 });
 
@@ -107,5 +107,49 @@ describe("quoteCart", () => {
   });
   test("formatBRL is the money format the tools use", () => {
     expect(formatBRL(4900)).toContain("49,00");
+  });
+});
+
+describe("payment (FR-273, FR-274)", () => {
+  const cash = applyCartPatch(emptyCart(), { paymentMethod: "dinheiro" });
+  const with100 = applyCartPatch(cash, { change: { needed: true, amountCents: 10_000 } });
+
+  test("cash needs a change answer; the other methods do not", () => {
+    expect(missingCartFields(cash)).toContain("change");
+    expect(missingCartFields(with100)).not.toContain("change");
+    expect(missingCartFields(applyCartPatch(cash, { change: { needed: false, amountCents: null } }))).not.toContain(
+      "change",
+    );
+    const pix = applyCartPatch(emptyCart(), { paymentMethod: "pix" });
+    expect(missingCartFields(pix)).toEqual(["items", "fulfillment"]);
+  });
+  test("another method clears the change", () => {
+    expect(applyCartPatch(with100, { paymentMethod: "pix" })).toMatchObject({
+      paymentMethod: "pix",
+      changeAnswered: false,
+      changeForCents: null,
+    });
+  });
+  test("each payment change raises the version; null keeps the values", () => {
+    expect(cash.version).toBe(2);
+    expect(with100.version).toBe(3);
+    expect(applyCartPatch(with100, { paymentMethod: null, change: null })).toEqual(with100);
+  });
+  test("checkCartChange", () => {
+    expect(checkCartChange("pix", { needed: false, amountCents: null })).toBe("change_not_cash");
+    expect(checkCartChange(null, { needed: true, amountCents: 100 })).toBe("change_not_cash");
+    expect(checkCartChange("dinheiro", { needed: true, amountCents: null })).toBe("change_amount_required");
+    expect(checkCartChange("dinheiro", { needed: true, amountCents: 100 })).toBeNull();
+    expect(checkCartChange("dinheiro", { needed: false, amountCents: null })).toBeNull();
+    expect(checkCartChange("pix", null)).toBeNull();
+  });
+  test("dropShortChange clears an amount below the total, and keeps an equal one", () => {
+    expect(dropShortChange(with100, 10_000)).toBe(with100);
+    expect(dropShortChange(with100, 10_001)).toMatchObject({
+      paymentMethod: "dinheiro",
+      changeAnswered: false,
+      changeForCents: null,
+      version: 4,
+    });
   });
 });

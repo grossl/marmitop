@@ -1,7 +1,7 @@
-// covers FR-101, FR-107, FR-108, FR-117, NFR-022, NFR-032, ADR-007, ADR-017 #4
+// covers FR-265, FR-101, FR-107, FR-108, FR-117, NFR-022, NFR-032, ADR-007, ADR-017 #4
 // Needs the local stack (`bun run dev:stack`) or TEST_DATABASE_URL.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { FakeGateway, FixedClock, GatewayError, ScriptedAssistantModel } from "@mt/core";
+import { buttonSet, FakeGateway, FixedClock, GatewayError, ScriptedAssistantModel } from "@mt/core";
 import { collectKicks, type Db, QUEUES, sendJob } from "@mt/db";
 import { asService, createTestDb, type RestaurantFixture, seedRestaurant, truncateQueues } from "@mt/db/test-harness";
 import { connectWhatsApp, type GatewayFactory, type ServiceDeps } from "@mt/http";
@@ -81,6 +81,16 @@ const ctx = (messageId: string) => ({
 
 describe("DbOutboundStore with the send handler", () => {
   const handler = () => createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor: () => gateway });
+
+  test("stored buttons reach the gateway (FR-265)", async () => {
+    const id = await pendingMessage("Retirada ou Entrega?");
+    await db`update public.messages set interactive = ${JSON.stringify(buttonSet("fulfillment"))}::text::jsonb where id = ${id}`;
+    expect(await handler().run(ctx(id))).toEqual({ kind: "ok" });
+    expect(gateway.sentInteractives.at(-1)).toMatchObject({
+      body: "Retirada ou Entrega?",
+      buttons: buttonSet("fulfillment"),
+    });
+  });
 
   test("a pending message gets an external id and sent; a second run sends nothing (FR-101)", async () => {
     const id = await pendingMessage();

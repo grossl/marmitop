@@ -60,4 +60,12 @@ describe("AI_TOOL_SPECS", () => {
       anyOf: [{ type: "string", enum: ["pickup", "delivery"] }, { type: "null" }],
     });
   });
+  test("update_cart takes a payment method and change (FR-273, FR-274)", () => {
+    const cart = AI_TOOL_SPECS.find((t) => t.name === "update_cart");
+    const props = cart?.inputSchema.properties as Record<string, unknown>;
+    expect(props.payment_method).toMatchObject({
+      anyOf: [{ type: "string", enum: ["pix", "dinheiro", "cartao_credito", "cartao_debito"] }, { type: "null" }],
+    });
+    expect(props.change).toMatchObject({ type: ["object", "null"], required: ["needed", "amount_brl"] });
+  });
 });

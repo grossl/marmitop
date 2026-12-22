@@ -25,6 +25,7 @@ export * from "./menu-order-message";
 export * from "./money";
 export * from "./order-status";
 export * from "./order-total";
+export * from "./payment-labels";
 export * from "./ports";
 export * from "./reports";
 export * from "./retry-schedule";

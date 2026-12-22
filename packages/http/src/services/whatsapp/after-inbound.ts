@@ -22,6 +22,8 @@ export interface AfterInboundInput {
   readonly conversationCreated: boolean;
   readonly messageId: string;
   readonly body: string;
+  /** The id of the button the customer tapped (FR-264). */
+  readonly replyId?: string | null;
 }
 
 export interface AfterInboundResult {
@@ -57,6 +59,7 @@ export async function afterInboundMessage(
   await enqueueAiTurn(tx, deps, restaurantId, {
     conversationId: input.conversationId,
     triggerMessageId: input.messageId,
+    replyId: input.replyId ?? null,
     closedSent: automatic?.kind === "closed",
   });
   return { automatic, menuOrder: null };

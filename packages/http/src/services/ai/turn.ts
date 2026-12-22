@@ -13,9 +13,11 @@ import {
   AssistantModelError,
   type AssistantRequest,
   type AssistantToolResultBlock,
+  type ConfirmTap,
   decideTurnStart,
   formatBRL,
   historyToMessages,
+  parseConfirmId,
   splitTrailingAssistant,
   weekdayInTimezone,
 } from "@mt/core";
@@ -29,21 +31,29 @@ import { loadOrderSettings } from "../orders/order-settings";
 import { loadAutomationSettings } from "../whatsapp/automatic";
 import { systemCtx } from "../whatsapp/connection";
 import { loadCart } from "./cart-store";
+import { confirmByTap } from "./confirm-tap";
 import { loadTodayMenu } from "./menu";
+import { loadMenuLink } from "./menu-link";
 import { pauseConversation, storeAiMessage } from "./messages";
 import { AI_INSTRUCTIONS, renderRestaurantBlock, renderTurnContext } from "./prompt";
 import { loadAiQuota } from "./quota";
 import { loadAiSettings } from "./settings";
 import { type AiToolScope, runAiTool } from "./tools";
+import { showTypingForTrigger, type TurnWarning } from "./typing";
 
 export type AiTurnOutcome =
   | { readonly kind: "done"; readonly status: AiRunRow["status"]; readonly runId: string }
   | { readonly kind: "retry"; readonly errorCode: string; readonly runId: string };
 
+type TurnRequest = Omit<AssistantRequest, "messages"> & { readonly messages: AssistantMessage[] };
+
 interface Started {
   readonly runId: string;
   readonly scope: AiToolScope;
-  readonly request: Omit<AssistantRequest, "messages"> & { readonly messages: AssistantMessage[] };
+  readonly billedAs: "included" | "overage";
+  /** Set when the trigger is a Confirmar tap (FR-269). `request` is null then. */
+  readonly confirm: ConfirmTap | null;
+  readonly request: TurnRequest | null;
 }
 
 const WEEKDAYS = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
@@ -70,27 +80,139 @@ async function insertRun(
   return r.id;
 }
 
+/** The model request, or null when the history has no customer message to answer. Writes nothing. */
+async function buildRequest(
+  t: Tx,
+  deps: ServiceDeps,
+  job: AiTurnJob,
+  confirmTapFailed: string | null,
+): Promise<TurnRequest | null> {
+  const now = deps.clock.now();
+  const [customer] = await t<
+    { name: string; phone: string; logradouro: string | null; numero: string | null; bairro: string | null }[]
+  >`
+    select cu.name, cu.phone, cu.logradouro, cu.numero, cu.bairro
+    from public.conversations c
+    join public.customers cu on cu.restaurant_id = c.restaurant_id and cu.id = c.customer_id
+    where c.id = ${job.conversationId} and c.restaurant_id = ${job.restaurantId}
+  `;
+  if (customer === undefined) return null;
+  const rows = await t<
+    {
+      direction: "in" | "out";
+      body: string;
+      automatic_kind: string | null;
+      sent_by: string | null;
+      ai_run_id: string | null;
+      handed_off: boolean;
+    }[]
+  >`
+    select recent.*,
+      -- FR-218: the reply of a run that handed off gets the hand-back marker.
+      coalesce(r.tool_calls @> '[{"name":"handoff_to_human","ok":true}]'::jsonb, false) as handed_off
+    from (
+      select direction, body, automatic_kind, sent_by, ai_run_id, created_at, id from public.messages
+      where restaurant_id = ${job.restaurantId} and conversation_id = ${job.conversationId}
+      order by created_at desc, id desc limit ${AI_HISTORY_WINDOW}
+    ) recent
+    left join public.ai_runs r on r.id = recent.ai_run_id and r.restaurant_id = ${job.restaurantId}
+    order by recent.created_at asc, recent.id asc
+  `;
+  // The request must end with the customer (no prefill): our messages after the customer's last
+  // one (for example the automatic welcome) move into the turn context instead.
+  const { messages, trailingAssistantText } = splitTrailingAssistant(
+    historyToMessages(
+      rows.map((r) => ({
+        direction: r.direction,
+        body: r.body,
+        automaticKind: r.automatic_kind,
+        sentByUser: r.sent_by !== null,
+        aiRunId: r.ai_run_id,
+        handedOff: r.handed_off,
+      })),
+    ),
+  );
+  if (messages.length === 0) return null;
+
+  const settings = await loadAiSettings(t, job.restaurantId);
+  const { menu, categories } = await loadTodayMenu(t, deps, job.restaurantId);
+  const order = await loadOrderSettings(t, job.restaurantId);
+  const auto = await loadAutomationSettings(t, job.restaurantId);
+  const cart = await loadCart(t, job.restaurantId, job.conversationId);
+  // FR-215: the first reply of a conversation greets; no outbound message before the trigger.
+  const [prior] = await t<{ n: number }[]>`
+    select count(*)::int as n from public.messages m
+    join public.messages trig on trig.id = ${job.triggerMessageId} and trig.restaurant_id = m.restaurant_id
+    where m.restaurant_id = ${job.restaurantId} and m.conversation_id = ${job.conversationId}
+      and m.direction = 'out' and m.created_at < trig.created_at`;
+  const local = new Intl.DateTimeFormat("en-CA", {
+    timeZone: auto.timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const weekday = weekdayInTimezone(now, auto.timezone);
+  const today = auto.hours.find((h) => h.weekday === weekday);
+  return {
+    instructions: AI_INSTRUCTIONS,
+    restaurantBlock: renderRestaurantBlock({
+      name: auto.restaurantName,
+      date: local,
+      weekdayName: WEEKDAYS[weekday] ?? "",
+      hoursToday: today?.enabled ? `${today.opensAt.slice(0, 5)}–${today.closesAt.slice(0, 5)}` : "fechado",
+      allowPickup: order.allowPickup,
+      menuLink: (await loadMenuLink(t, deps, job.restaurantId)) !== null,
+      deliveryFee: formatBRL(order.deliveryFeeCents),
+      deliveryEstimateMinutes: order.showDeliveryEstimate ? order.deliveryEstimateMinutes : null,
+      personaName: settings.personaName,
+      extraInstructions: settings.extraInstructions,
+      menu: menu.map((m) => ({
+        menuItemId: m.id,
+        name: m.name,
+        category: categories.get(m.id) ?? "",
+        kind: m.kind,
+        price: m.sizes.length === 0 ? formatBRL(m.priceCents) : null,
+        sizes: m.sizes.map((s) => ({ sizeId: s.id, name: s.name, price: formatBRL(s.priceCents) })),
+      })),
+    }),
+    tools: AI_TOOL_SPECS,
+    messages,
+    turnContext: renderTurnContext({
+      cart: cart.id === null || cart.status !== "open" ? null : cart.state,
+      customerName: customer.name === customer.phone ? null : customer.name,
+      savedAddress: customer.logradouro
+        ? [customer.logradouro, customer.numero, customer.bairro].filter(Boolean).join(", ")
+        : null,
+      alreadySent: trailingAssistantText,
+      firstReply: (prior?.n ?? 0) === 0,
+      confirmTapFailed,
+    }),
+  };
+}
+
+/** FR-270: the tap created no order, so the model answers. The turn is billed from here. */
+async function startModelTurn(
+  deps: ServiceDeps,
+  job: AiTurnJob,
+  started: Started,
+  reason: string,
+): Promise<TurnRequest | null> {
+  return tx(deps, job.restaurantId, async (t) => {
+    await t`update public.ai_runs set billed_as = ${started.billedAs}
+            where id = ${started.runId} and restaurant_id = ${job.restaurantId}`;
+    await recordUsage(t, job.restaurantId, "ai.reply", job.triggerMessageId, deps.clock.now());
+    return buildRequest(t, deps, job, reason);
+  });
+}
+
 /** Step 1: guards, claim, usage, and the request — one committed transaction. */
 async function start(deps: ServiceDeps, job: AiTurnJob): Promise<Started | AiTurnOutcome> {
   return tx(deps, job.restaurantId, async (t) => {
     const now = deps.clock.now();
-    const [conv] = await t<
-      {
-        customer_id: string;
-        ai_mode: "auto" | "paused";
-        ai_turn_claimed_at: Date | null;
-        name: string;
-        phone: string;
-        logradouro: string | null;
-        numero: string | null;
-        bairro: string | null;
-      }[]
-    >`
-      select c.customer_id, c.ai_mode, c.ai_turn_claimed_at, cu.name, cu.phone, cu.logradouro, cu.numero, cu.bairro
-      from public.conversations c
-      join public.customers cu on cu.restaurant_id = c.restaurant_id and cu.id = c.customer_id
-      where c.id = ${job.conversationId} and c.restaurant_id = ${job.restaurantId}
-      for update of c
+    const [conv] = await t<{ customer_id: string; ai_mode: "auto" | "paused"; ai_turn_claimed_at: Date | null }[]>`
+      select customer_id, ai_mode, ai_turn_claimed_at from public.conversations
+      where id = ${job.conversationId} and restaurant_id = ${job.restaurantId}
+      for update
     `;
     if (conv === undefined) return { kind: "done", status: "stopped", runId: "" } as const;
     // `out_after` counts only an answer to the trigger T (12 "Guards in the worker"):
@@ -133,72 +255,22 @@ async function start(deps: ServiceDeps, job: AiTurnJob): Promise<Started | AiTur
       return { kind: "done", status: guard.status, runId } as const;
     }
 
-    const rows = await t<
-      {
-        direction: "in" | "out";
-        body: string;
-        automatic_kind: string | null;
-        sent_by: string | null;
-        ai_run_id: string | null;
-        handed_off: boolean;
-      }[]
-    >`
-      select recent.*,
-        -- FR-218: the reply of a run that handed off gets the hand-back marker.
-        coalesce(r.tool_calls @> '[{"name":"handoff_to_human","ok":true}]'::jsonb, false) as handed_off
-      from (
-        select direction, body, automatic_kind, sent_by, ai_run_id, created_at, id from public.messages
-        where restaurant_id = ${job.restaurantId} and conversation_id = ${job.conversationId}
-        order by created_at desc, id desc limit ${AI_HISTORY_WINDOW}
-      ) recent
-      left join public.ai_runs r on r.id = recent.ai_run_id and r.restaurant_id = ${job.restaurantId}
-      order by recent.created_at asc, recent.id asc
-    `;
-    // The request must end with the customer (no prefill): our messages after the customer's last
-    // one (for example the automatic welcome) move into the turn context instead.
-    const { messages, trailingAssistantText } = splitTrailingAssistant(
-      historyToMessages(
-        rows.map((r) => ({
-          direction: r.direction,
-          body: r.body,
-          automaticKind: r.automatic_kind,
-          sentByUser: r.sent_by !== null,
-          aiRunId: r.ai_run_id,
-          handedOff: r.handed_off,
-        })),
-      ),
-    );
+    const [trigger] = await t<{ reply_id: string | null }[]>`
+      select reply_id from public.messages where id = ${job.triggerMessageId} and restaurant_id = ${job.restaurantId}`;
+    const confirm = parseConfirmId(trigger?.reply_id ?? null);
+    const request = confirm === null ? await buildRequest(t, deps, job, null) : null;
     // The model never gets zero messages. No claim and no usage: the turn ends before any model call.
-    if (messages.length === 0) {
+    if (confirm === null && request === null) {
       const runId = await insertRun(t, job, "silent", null, now);
       return { kind: "done", status: "silent", runId } as const;
     }
 
-    const runId = await insertRun(t, job, "running", guard.billedAs, now);
+    // A tap that creates the order uses no quota (FR-269); startModelTurn bills the others.
+    const runId = await insertRun(t, job, "running", confirm === null ? guard.billedAs : null, now);
     await t`update public.conversations set ai_turn_claimed_at = ${now} where id = ${job.conversationId} and restaurant_id = ${job.restaurantId}`;
     // One ai.reply per trigger message (FR-196): `(kind, ref_id)` is unique, so a retry or a duplicate
     // job of the same trigger bills once. Written in the claim transaction, so the quota stays conservative.
-    await recordUsage(t, job.restaurantId, "ai.reply", job.triggerMessageId, now);
-
-    const { menu, categories } = await loadTodayMenu(t, deps, job.restaurantId);
-    const order = await loadOrderSettings(t, job.restaurantId);
-    const auto = await loadAutomationSettings(t, job.restaurantId);
-    const cart = await loadCart(t, job.restaurantId, job.conversationId);
-    // FR-215: the first reply of a conversation greets; no outbound message before the trigger.
-    const [prior] = await t<{ n: number }[]>`
-      select count(*)::int as n from public.messages m
-      join public.messages trig on trig.id = ${job.triggerMessageId} and trig.restaurant_id = m.restaurant_id
-      where m.restaurant_id = ${job.restaurantId} and m.conversation_id = ${job.conversationId}
-        and m.direction = 'out' and m.created_at < trig.created_at`;
-    const local = new Intl.DateTimeFormat("en-CA", {
-      timeZone: auto.timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(now);
-    const weekday = weekdayInTimezone(now, auto.timezone);
-    const today = auto.hours.find((h) => h.weekday === weekday);
-
+    if (confirm === null) await recordUsage(t, job.restaurantId, "ai.reply", job.triggerMessageId, now);
     return {
       runId,
       scope: {
@@ -207,37 +279,9 @@ async function start(deps: ServiceDeps, job: AiTurnJob): Promise<Started | AiTur
         customerId: conv.customer_id,
         runId,
       },
-      request: {
-        instructions: AI_INSTRUCTIONS,
-        restaurantBlock: renderRestaurantBlock({
-          name: auto.restaurantName,
-          date: local,
-          weekdayName: WEEKDAYS[weekday] ?? "",
-          hoursToday: today?.enabled ? `${today.opensAt.slice(0, 5)}–${today.closesAt.slice(0, 5)}` : "fechado",
-          allowPickup: order.allowPickup,
-          deliveryFee: formatBRL(order.deliveryFeeCents),
-          deliveryEstimateMinutes: order.showDeliveryEstimate ? order.deliveryEstimateMinutes : null,
-          personaName: settings.personaName,
-          extraInstructions: settings.extraInstructions,
-          menu: menu.map((m) => ({
-            menuItemId: m.id,
-            name: m.name,
-            category: categories.get(m.id) ?? "",
-            kind: m.kind,
-            price: m.sizes.length === 0 ? formatBRL(m.priceCents) : null,
-            sizes: m.sizes.map((s) => ({ sizeId: s.id, name: s.name, price: formatBRL(s.priceCents) })),
-          })),
-        }),
-        tools: AI_TOOL_SPECS,
-        messages,
-        turnContext: renderTurnContext({
-          cart: cart.id === null || cart.status !== "open" ? null : cart.state,
-          customerName: conv.name === conv.phone ? null : conv.name,
-          savedAddress: conv.logradouro ? [conv.logradouro, conv.numero, conv.bairro].filter(Boolean).join(", ") : null,
-          alreadySent: trailingAssistantText,
-          firstReply: (prior?.n ?? 0) === 0,
-        }),
-      },
+      billedAs: guard.billedAs,
+      confirm,
+      request,
     };
   });
 }
@@ -303,6 +347,8 @@ async function finish(
 export interface AiTurnSignals {
   readonly budget?: AbortSignal;
   readonly shutdown?: AbortSignal;
+  /** Receives an event name and an error code, never customer text. */
+  readonly onWarning?: TurnWarning;
 }
 
 function combined(signals: AiTurnSignals): AbortSignal | undefined {
@@ -320,7 +366,7 @@ export async function runAiTurn(
   const signal = combined(signals);
   const started = await start(deps, job);
   if ("kind" in started) return started;
-  const { runId, scope, request } = started;
+  const { runId, scope, confirm } = started;
   const tally: Tally = {
     modelCalls: 0,
     input: 0,
@@ -333,8 +379,36 @@ export async function runAiTurn(
   };
   // FR-210, FR-212: after the summary or the order's automatic message, the turn adds no text.
   let replySent = false;
+  let typing: Promise<void> = Promise.resolve();
 
   try {
+    let request = started.request;
+    if (confirm !== null) {
+      const tap = await tx(deps, job.restaurantId, (t) => confirmByTap(t, deps, scope, confirm));
+      if (tap.tool !== null) tally.tools.push({ ...tap.tool });
+      if (tap.kind !== "failed") {
+        const status = await finish(deps, job, runId, tally, {
+          status: tap.kind === "placed" ? "replied" : "silent",
+          reply: null,
+          pause: null,
+          errorCode: null,
+        });
+        return { kind: "done", status, runId };
+      }
+      request = await startModelTurn(deps, job, started, tap.reason);
+    }
+    if (request === null) {
+      const status = await finish(deps, job, runId, tally, {
+        status: "silent",
+        reply: null,
+        pause: null,
+        errorCode: null,
+      });
+      return { kind: "done", status, runId };
+    }
+
+    // FR-271: beside the first model call. The `finally` waits for it, because Vercel can stop work nobody awaits.
+    typing = showTypingForTrigger(deps, job, signals.onWarning);
     while (tally.modelCalls < AI_MAX_MODEL_CALLS) {
       const res = await model.respond(request, signal);
       tally.modelCalls += 1;
@@ -364,9 +438,13 @@ export async function runAiTurn(
 
       request.messages.push({ role: "assistant", content: res.content, raw: res.raw });
       const results: AssistantToolResultBlock[] = [];
+      let previousToolFailed = false;
       for (const block of res.content) {
         if (block.type !== "tool_use") continue;
-        const r = await tx(deps, job.restaurantId, (t) => runAiTool(t, deps, scope, block.name, block.input));
+        const r = await tx(deps, job.restaurantId, (t) =>
+          runAiTool(t, deps, { ...scope, previousToolFailed }, block.name, block.input),
+        );
+        if (!r.ok) previousToolFailed = true;
         tally.tools.push({ name: block.name, ok: r.ok, error_code: r.errorCode });
         if (r.silencesReply === true) replySent = true;
         results.push({ type: "tool_result", toolUseId: block.id, content: r.content, isError: !r.ok });
@@ -393,5 +471,7 @@ export async function runAiTurn(
     });
     if (retryable) return { kind: "retry", errorCode: code, runId };
     return { kind: "done", status: "failed", runId };
+  } finally {
+    await typing;
   }
 }

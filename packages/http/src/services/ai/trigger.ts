@@ -1,7 +1,13 @@
 // enqueueAiTurn (FR-181, FR-189, FR-196): runs in the ingest transaction after runInboundAutomation.
 // aiWillAnswer (FR-214) runs inside runInboundAutomation with the same decision.
 
-import { AI_TURN_DELAY_SECONDS, type AiPauseReason, decideEnqueue, type EnqueueDecision } from "@mt/core";
+import {
+  AI_TURN_DELAY_SECONDS,
+  type AiPauseReason,
+  decideEnqueue,
+  type EnqueueDecision,
+  parseConfirmId,
+} from "@mt/core";
 import { QUEUES, sendJob, type Tx } from "@mt/db";
 import type { AiTurnJob } from "@mt/schemas";
 
@@ -55,7 +61,12 @@ export async function enqueueAiTurn(
   tx: Tx,
   deps: ServiceDeps,
   restaurantId: string,
-  input: { readonly conversationId: string; readonly triggerMessageId: string; readonly closedSent: boolean },
+  input: {
+    readonly conversationId: string;
+    readonly triggerMessageId: string;
+    readonly closedSent: boolean;
+    readonly replyId?: string | null;
+  },
 ): Promise<"enqueued" | "skipped" | "paused"> {
   const now = deps.clock.now();
   const decision = await decide(tx, deps, restaurantId, input.conversationId, input.closedSent);
@@ -77,6 +88,8 @@ export async function enqueueAiTurn(
     triggerMessageId: input.triggerMessageId,
     enqueuedAt: now.toISOString(),
   };
-  await sendJob(tx, QUEUES.aiTurns, job, AI_TURN_DELAY_SECONDS);
+  // FR-269: a Confirmar tap ends the order, so there is no burst to wait for.
+  const delay = parseConfirmId(input.replyId ?? null) === null ? AI_TURN_DELAY_SECONDS : 0;
+  await sendJob(tx, QUEUES.aiTurns, job, delay);
   return "enqueued";
 }

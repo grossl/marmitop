@@ -1,4 +1,4 @@
-// covers FR-180, FR-184
+// covers FR-180, FR-184, FR-273, FR-274
 import { describe, expect, test } from "bun:test";
 
 import { aiTurnJobSchema, handoffInputSchema, saveAiSettingsSchema, updateCartInputSchema } from "./ai";
@@ -21,10 +21,15 @@ describe("AI schemas", () => {
       fulfillment: "delivery" as const,
       address: { logradouro: "Rua A", numero: null, bairro: "Centro", complemento: null },
       customer_name: null,
+      payment_method: "dinheiro" as const,
+      change: { needed: true, amount_brl: 100 },
     };
     expect(updateCartInputSchema.parse(ok)).toEqual(ok);
     expect(() => updateCartInputSchema.parse({ ...ok, restaurant_id: "x" })).toThrow();
     expect(() => updateCartInputSchema.parse({ ...ok, items: [{ ...ok.items[0], quantity: 0 }] })).toThrow();
+    for (const amount_brl of [0, -5, 100_001, 50.555])
+      expect(() => updateCartInputSchema.parse({ ...ok, change: { needed: true, amount_brl } })).toThrow();
+    expect(() => updateCartInputSchema.parse({ ...ok, payment_method: "cheque" })).toThrow();
   });
   test("handoff note is at most 200 characters", () => {
     expect(() => handoffInputSchema.parse({ reason: "complaint", note: "x".repeat(201) })).toThrow();

@@ -157,6 +157,19 @@ export function ChatPanel({ detail, onChanged }: ChatPanelProps) {
                     >
                       {msg.body}
                     </div>
+                    {/* FR-272: what the customer could tap. Labels, not controls. */}
+                    {msg.buttons.length > 0 && (
+                      <ul aria-label="Botões da mensagem" className="mt-1 flex flex-wrap justify-end gap-1">
+                        {msg.buttons.map((title) => (
+                          <li
+                            key={title}
+                            className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+                          >
+                            {title}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
                       <span>{formatTime(msg.createdAt)}</span>
                       {outbound && msg.fromAi && (

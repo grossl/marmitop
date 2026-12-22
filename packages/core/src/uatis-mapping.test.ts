@@ -1,4 +1,4 @@
-// covers FR-101, FR-102, FR-104, FR-105, FR-106, ADR-002
+// covers FR-264, FR-101, FR-102, FR-104, FR-105, FR-106, ADR-002
 import { describe, expect, test } from "bun:test";
 import { AppError } from "./errors";
 import {
@@ -52,6 +52,7 @@ describe("parseUatisWebhookEvent", () => {
         direction: "in",
         body: "Oi",
         contentType: "text",
+        replyId: null,
         // backend-uatis reports inbound as "received"; Marmitop stores "delivered" (ADR-002 Amendment 1)
         status: "delivered",
         contactAddress: "+5511999999999",
@@ -111,6 +112,57 @@ describe("parseUatisWebhookEvent", () => {
 
 describe("mapUatisMessage (webhook and poll share it)", () => {
   const base = inboundEvent.data.message;
+  test("a button tap maps to its title and id (FR-264)", () => {
+    const m = mapUatisMessage({
+      ...base,
+      content: {
+        type: "data",
+        kind: "interactive",
+        data: { type: "button_reply", button_reply: { id: "mt:pickup", title: "Retirada" } },
+      },
+    });
+    expect(m).toMatchObject({ body: "Retirada", contentType: "reply", replyId: "mt:pickup" });
+  });
+  test("a list tap maps to its row title and id (FR-264)", () => {
+    const m = mapUatisMessage({
+      ...base,
+      content: {
+        type: "data",
+        kind: "interactive",
+        data: { type: "list_reply", list_reply: { id: "mt:pay:pix", title: "Pix", description: "x" } },
+      },
+    });
+    expect(m).toMatchObject({ body: "Pix", contentType: "reply", replyId: "mt:pay:pix" });
+  });
+  test("a template quick reply maps to its text with no id", () => {
+    const m = mapUatisMessage({
+      ...base,
+      content: { type: "data", kind: "button", data: { text: "Quero pedir", payload: "p" } },
+    });
+    expect(m).toMatchObject({ body: "Quero pedir", contentType: "reply", replyId: null });
+  });
+  test("an id over 256 characters is dropped, and the title stays", () => {
+    const m = mapUatisMessage({
+      ...base,
+      content: {
+        type: "data",
+        kind: "interactive",
+        data: { type: "button_reply", button_reply: { id: "x".repeat(257), title: "Retirada" } },
+      },
+    });
+    expect(m).toMatchObject({ body: "Retirada", contentType: "reply", replyId: null });
+  });
+  test("a form reply and a reply with no title stay unsupported", () => {
+    for (const data of [
+      { type: "nfm_reply", nfm_reply: { response_json: "{}" } },
+      { type: "button_reply", button_reply: { id: "mt:pickup" } },
+      { type: "button_reply", button_reply: { id: "mt:pickup", title: "  " } },
+      { type: "list_reply" },
+    ]) {
+      const m = mapUatisMessage({ ...base, content: { type: "data", kind: "interactive", data } });
+      expect(m).toMatchObject({ body: UNSUPPORTED_MEDIA_BODY, contentType: "unsupported", replyId: null });
+    }
+  });
   test("non-text content becomes the unsupported-media placeholder", () => {
     for (const content of [
       { type: "image", image: { url: "x" } },

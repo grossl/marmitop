@@ -1,4 +1,4 @@
-// covers FR-186
+// covers FR-273, FR-274, FR-186
 import { describe, expect, test } from "bun:test";
 
 import { formatBRL } from "../money";
@@ -38,6 +38,7 @@ describe("renderOrderSummary", () => {
       total,
       fulfillment: "delivery",
       address: { logradouro: "Rua das Flores", numero: "120", bairro: "Centro", complemento: "apto 3" },
+      payment: null,
     });
     expect(text).toBe(
       [
@@ -58,6 +59,7 @@ describe("renderOrderSummary", () => {
       total: { ...total, deliveryFeeCents: 0, totalCents: 5000 },
       fulfillment: "pickup",
       address: { logradouro: null, numero: null, bairro: null, complemento: null },
+      payment: null,
     });
     expect(text).not.toContain("Taxa de entrega");
     expect(text).toContain("Retirada no restaurante");
@@ -67,7 +69,35 @@ describe("renderOrderSummary", () => {
       total,
       fulfillment: "delivery",
       address: { logradouro: "Rua A", numero: null, bairro: "Centro", complemento: null },
+      payment: null,
     });
     expect(text).toContain("Entrega: Rua A — Centro");
+  });
+});
+
+describe("payment line (FR-273, FR-274)", () => {
+  const render = (payment: Parameters<typeof renderOrderSummary>[0]["payment"]) =>
+    renderOrderSummary({
+      total,
+      fulfillment: "pickup",
+      address: { logradouro: null, numero: null, bairro: null, complemento: null },
+      payment,
+    }).split("\n");
+
+  test("comes after the address line and before the question", () => {
+    const lines = render({ method: "pix", changeForCents: null });
+    const at = lines.indexOf("Pagamento: Pix");
+    expect(lines[at - 1]).toBe("Retirada no restaurante");
+    expect(lines.slice(at + 1)).toEqual(["", "Posso confirmar o pedido?"]);
+  });
+  test("names each card type", () => {
+    expect(render({ method: "cartao_credito", changeForCents: null })).toContain("Pagamento: Cartão de crédito");
+    expect(render({ method: "cartao_debito", changeForCents: null })).toContain("Pagamento: Cartão de débito");
+  });
+  test("cash shows the change answer", () => {
+    expect(render({ method: "dinheiro", changeForCents: 10_000 })).toContain(
+      `Pagamento: Dinheiro (troco para ${formatBRL(10_000)})`,
+    );
+    expect(render({ method: "dinheiro", changeForCents: null })).toContain("Pagamento: Dinheiro (sem troco)");
   });
 });
