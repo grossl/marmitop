@@ -334,6 +334,10 @@ export interface MessageRow {
   automatic_kind: MessageAutomaticKind | null;
   template_name: string | null;
   template_language: string | null;
+  /** The buttons of an outbound message (`MessageButtons` in @mt/core, FR-265, migration 0038). */
+  interactive: unknown;
+  /** The id of the button or list row the customer tapped (FR-264, migration 0038). */
+  reply_id: string | null;
   /** Set by the send consumer right before the call; at-most-once (ADR-017 #4, migration 0015). */
   send_claimed_at: Date | null;
   error_code: string | null;
@@ -608,6 +612,10 @@ export interface AiCartRow {
   numero: string | null;
   complemento: string | null;
   bairro: string | null;
+  /** FR-273, FR-274 (migration 0038). */
+  payment_method: PaymentMethod | null;
+  change_answered: boolean;
+  change_for_cents: number | null;
   version: number;
   summary_message_id: string | null;
   summary_version: number | null;
