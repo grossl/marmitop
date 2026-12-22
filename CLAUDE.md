@@ -84,7 +84,8 @@ Test naming: `*.test.ts` (unit), `*.integration.test.ts` (needs a database).
   Function (`src/vercel.ts`, ADR-047).
 - `apps/print-agent` (`@mt/print-agent`) — Bun process on the restaurant's
   counter computer. Claims print jobs through the public API and prints
-  ESC/POS tickets with `lp -o raw` (ADR-038).
+  ESC/POS tickets (ADR-038). Compiles to a Windows app that pairs through the
+  dashboard (ADR-051).
 - `packages/core` — domain logic with zero I/O: totals, status machine,
   business hours, ports.
 - `packages/db` — postgres.js client, RLS context wrapper, row types.

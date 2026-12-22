@@ -41,6 +41,9 @@ export class MemoryPublicApi {
   readonly keyA: GeneratedApiKey = generateApiKey("live");
   readonly keyB: GeneratedApiKey = generateApiKey("test");
   readonly revokedKey: GeneratedApiKey = generateApiKey("live");
+  readonly printKey: GeneratedApiKey = generateApiKey("live");
+  /** The one code `pairPrintAgent` accepts. */
+  readonly pairingCode = "A".repeat(43);
   readonly calls: string[] = [];
   readonly touched: string[] = [];
   readonly orders: Row<ApiOrder>[] = [];
@@ -55,13 +58,33 @@ export class MemoryPublicApi {
   private clock = new Date("2026-10-13T12:00:00Z").getTime();
 
   constructor() {
-    this.keys.set(this.keyA.hash, { id: uuid(), restaurantId: RESTAURANT_A, environment: "live", revokedAt: null });
-    this.keys.set(this.keyB.hash, { id: uuid(), restaurantId: RESTAURANT_B, environment: "test", revokedAt: null });
+    this.keys.set(this.keyA.hash, {
+      id: uuid(),
+      restaurantId: RESTAURANT_A,
+      environment: "live",
+      scope: "full",
+      revokedAt: null,
+    });
+    this.keys.set(this.keyB.hash, {
+      id: uuid(),
+      restaurantId: RESTAURANT_B,
+      environment: "test",
+      scope: "full",
+      revokedAt: null,
+    });
     this.keys.set(this.revokedKey.hash, {
       id: uuid(),
       restaurantId: RESTAURANT_A,
       environment: "live",
+      scope: "full",
       revokedAt: new Date(),
+    });
+    this.keys.set(this.printKey.hash, {
+      id: uuid(),
+      restaurantId: RESTAURANT_A,
+      environment: "live",
+      scope: "print",
+      revokedAt: null,
     });
   }
 
@@ -161,6 +184,10 @@ export class MemoryPublicApi {
   backend(): PublicApiBackend {
     const self = this;
     return {
+      pairPrintAgent: async (body) => {
+        if (body.code !== self.pairingCode) throw new AppError("unauthorized", "The pairing code is not valid.");
+        return { api_key: self.printKey.key, restaurant_name: "Restaurante A" };
+      },
       keys: {
         lookup: async (hash) => self.keys.get(hash) ?? null,
         touch: async (ctx) => {

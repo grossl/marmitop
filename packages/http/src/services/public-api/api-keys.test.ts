@@ -12,8 +12,8 @@ class MemoryDirectory implements ApiKeyDirectory {
   lookups: string[] = [];
   touched: string[] = [];
   rows = new Map<string, ApiKeyRecord>([
-    [live.hash, { id: "k-live", restaurantId: R, environment: "live", revokedAt: null }],
-    [revoked.hash, { id: "k-old", restaurantId: R, environment: "test", revokedAt: new Date() }],
+    [live.hash, { id: "k-live", restaurantId: R, environment: "live", scope: "full", revokedAt: null }],
+    [revoked.hash, { id: "k-old", restaurantId: R, environment: "test", scope: "full", revokedAt: new Date() }],
   ]);
   async lookup(hash: string) {
     this.lookups.push(hash);
@@ -40,6 +40,7 @@ describe("authenticateApiKey", () => {
       restaurantId: R,
       role: "attendant",
       environment: "live",
+      scope: "full",
     });
     expect(dir.lookups).toEqual([hashApiKey(live.key)]);
     expect(dir.touched).toEqual(["k-live"]);

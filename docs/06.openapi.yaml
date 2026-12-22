@@ -391,6 +391,41 @@ paths:
         '422': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+  /v1/print-agent/pair:
+    post:
+      operationId: pairPrintAgent
+      summary: Trade an approved pairing for a print key
+      description: >
+        The print app sends the one-time code from the dashboard and its PKCE
+        verifier. The key has scope print and reaches /v1/print-jobs only
+        (FR-256, FR-257, ADR-051).
+      tags: [Print jobs]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, code_verifier]
+              additionalProperties: false
+              properties:
+                code: { type: string, minLength: 43, maxLength: 43 }
+                code_verifier: { type: string, minLength: 43, maxLength: 128 }
+      responses:
+        '200':
+          description: The key, shown once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_key, restaurant_name]
+                properties:
+                  api_key: { type: string }
+                  restaurant_name: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
   /v1/webhooks/uatis/{restaurant_id}:
     post:
       operationId: receiveUatisWebhook

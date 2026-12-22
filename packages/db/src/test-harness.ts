@@ -136,6 +136,7 @@ export interface RestaurantFixture {
   menuOrderDraftId: string;
   /** A printed `order_ticket` job for the fixture order. */
   printJobId: string;
+  printPairingId: string;
   adminCtx: RestaurantContext;
   attendantCtx: RestaurantContext;
   apiKeyCtx: RestaurantContext;
@@ -367,6 +368,13 @@ export async function seedRestaurant(db: Db, label: string): Promise<RestaurantF
         returning id`,
       "menu_order_drafts",
     );
+    const printPairing = await one(
+      tx<{ id: string }[]>`
+        insert into public.print_pairings (restaurant_id, code_hash, code_challenge, device_name, created_by)
+        values (${rid}, ${sha256Hex(`pairing_${label}_${RUN_ID}_${n}`)}, ${"c".repeat(43)}, 'Caixa', ${adminId})
+        returning id`,
+      "print_pairings",
+    );
     const printJob = await one(
       tx<{ id: string }[]>`
         insert into public.print_jobs (restaurant_id, order_id, status, attempts, printed_at)
@@ -409,6 +417,7 @@ export async function seedRestaurant(db: Db, label: string): Promise<RestaurantF
       aiCartId: aiCart.id,
       menuOrderDraftId: draft.id,
       printJobId: printJob.id,
+      printPairingId: printPairing.id,
       adminCtx: { restaurantId: rid, actorType: "user", userId: adminId },
       attendantCtx: { restaurantId: rid, actorType: "user", userId: attendantId },
       apiKeyCtx: { restaurantId: rid, actorType: "api_key", apiKeyId: apiKey.id },
