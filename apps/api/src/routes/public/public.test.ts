@@ -110,6 +110,33 @@ describe("authentication (FR-140, FR-141)", () => {
   });
 });
 
+describe("the print app (FR-256, FR-257)", () => {
+  test("a print key claims print jobs and gets 403 on every other route", async () => {
+    const key = mem.printKey.key;
+    expect((await call("/v1/print-jobs/claim", { method: "POST", key, body: {} })).status).toBe(200);
+    for (const path of ["/v1/orders", "/v1/customers", "/v1/menu"]) {
+      const res = await call(path, { key });
+      expect(res.status).toBe(403);
+      expect((await errorOf(res)).code).toBe("forbidden");
+    }
+    expect((await call("/v1/messages", { method: "POST", key, body: {} })).status).toBe(403);
+    expect(mem.calls).toEqual(["claimPrintJobs"]);
+  });
+
+  test("pair answers the key once, without caching; a bad code is 401 and a bad body 422", async () => {
+    const path = "/v1/print-agent/pair";
+    const code_verifier = "v".repeat(43);
+    const ok = await call(path, { method: "POST", key: null, body: { code: mem.pairingCode, code_verifier } });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("Cache-Control")).toBe("no-store");
+    expect(await ok.json()).toEqual({ api_key: mem.printKey.key, restaurant_name: "Restaurante A" });
+    const bad = await call(path, { method: "POST", key: null, body: { code: "B".repeat(43), code_verifier } });
+    expect(bad.status).toBe(401);
+    expect((await call(path, { method: "POST", key: null, body: { code: "x" } })).status).toBe(422);
+    expect(JSON.stringify(logs)).not.toContain(mem.printKey.key);
+  });
+});
+
 describe("rate limits (FR-143)", () => {
   test("every response carries X-RateLimit-* headers", async () => {
     const res = await call("/v1/menu");

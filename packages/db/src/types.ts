@@ -251,6 +251,8 @@ export interface ApiKeyRow {
   /** Hex SHA-256 of the full key. */
   hash: string;
   environment: ApiKeyEnvironment;
+  /** `print` keys reach /v1/print-jobs only (ADR-051). */
+  scope: "full" | "print";
   created_by: string | null;
   created_at: Date;
   last_used_at: Date | null;
@@ -262,6 +264,7 @@ export interface ApiKeyLookupRow {
   id: string;
   restaurant_id: string;
   environment: ApiKeyEnvironment;
+  scope: "full" | "print";
   revoked_at: Date | null;
 }
 
@@ -653,6 +656,19 @@ export interface PrintJobRow {
   printed_at: Date | null;
 }
 
+/** One approval of the print app (ADR-051, migration 0041). Hashes only. */
+export interface PrintPairingRow {
+  id: string;
+  restaurant_id: string;
+  code_hash: string;
+  code_challenge: string;
+  device_name: string;
+  created_by: string | null;
+  created_at: Date;
+  expires_at: Date;
+  used_at: Date | null;
+}
+
 export interface AiRunRow {
   id: string;
   restaurant_id: string;
@@ -722,6 +738,7 @@ export interface Tables {
   ai_carts: AiCartRow;
   menu_order_drafts: MenuOrderDraftRow;
   print_jobs: PrintJobRow;
+  print_pairings: PrintPairingRow;
   ai_runs: AiRunRow;
   usage_events: UsageEventRow;
   uatis_event_receipts: UatisEventReceiptRow;
@@ -766,6 +783,7 @@ export const TENANT_TABLES = [
   "ai_carts",
   "menu_order_drafts",
   "print_jobs",
+  "print_pairings",
   "usage_events",
   "uatis_event_receipts",
 ] as const satisfies readonly TableName[];
