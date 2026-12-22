@@ -145,6 +145,8 @@ export interface RestaurantSettingsRow {
   show_delivery_estimate: boolean;
   delivery_estimate_minutes: number;
   delivery_fee_cents: number;
+  /** Migration 0040, ADR-050. */
+  delivery_fees: { neighborhood: string; fee_cents: number }[];
   timezone: string;
   /** Migration 0029, ADR-035. */
   auto_confirm_menu_orders: boolean;

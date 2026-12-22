@@ -18,6 +18,7 @@ import {
   saveAiSettings,
   saveAutomaticMessage,
   saveBusinessHours,
+  saveDeliveryFees,
   saveFiscalConfig,
   saveFiscalConfigInput,
   saveOrderPreferences,
@@ -32,6 +33,7 @@ import {
   saveAiSettingsSchema,
   saveAutomaticMessageSchema,
   saveBusinessHoursSchema,
+  saveDeliveryFeesSchema,
   saveOrderPreferencesSchema,
   saveProfileSchema,
 } from "@mt/schemas";
@@ -71,6 +73,11 @@ export const getSettingsAction = adminAction({ name: "settings.get", input: none
 export const saveOrderPreferencesAction = adminAction(
   { name: "settings.saveOrderPreferences", input: saveOrderPreferencesSchema },
   ({ deps, ctx, input }) => saved(saveOrderPreferences(deps, ctx, input)),
+);
+
+export const saveDeliveryFeesAction = adminAction(
+  { name: "settings.saveDeliveryFees", input: saveDeliveryFeesSchema },
+  ({ deps, ctx, input }) => saved(saveDeliveryFees(deps, ctx, input)),
 );
 
 export const saveBusinessHoursAction = adminAction(

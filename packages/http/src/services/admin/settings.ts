@@ -3,13 +3,14 @@
 // Settings (FR-080..FR-084, FR-096, 06.api-spec.md Appendix A). Admin only.
 // `saveProfile` lives in ../restaurant-profile.ts and is reused here.
 
-import { AppError } from "@mt/core";
+import { AppError, type NeighborhoodFee, toNeighborhoodFees } from "@mt/core";
 import type { Tx } from "@mt/db";
 import {
   AUTOMATIC_MESSAGE_KINDS,
   DEFAULT_TIMEZONE,
   saveAutomaticMessageSchema,
   saveBusinessHoursSchema,
+  saveDeliveryFeesSchema,
   saveOrderPreferencesSchema,
 } from "@mt/schemas";
 import { z } from "zod";
@@ -50,6 +51,8 @@ export interface AutomaticMessageSetting {
 export interface SettingsView {
   readonly profile: RestaurantProfile;
   readonly preferences: OrderPreferences;
+  /** FR-280, ADR-050. */
+  readonly deliveryFees: readonly NeighborhoodFee[];
   /** Seven entries, weekday 0 (Sunday) to 6. Missing days come back disabled. */
   readonly hours: BusinessHoursDay[];
   /** Always the nine kinds of AUTOMATIC_MESSAGE_KINDS, in order. A missing row comes back disabled with an empty body. */
@@ -137,6 +140,9 @@ export const getSettings = defineService({
       planCode: r.plan_code,
     };
     const preferences = await readPreferences(tx, ctx.restaurantId);
+    const [fees] = await tx<{ delivery_fees: unknown }[]>`
+      select delivery_fees from public.restaurant_settings where restaurant_id = ${ctx.restaurantId}`;
+    const deliveryFees = toNeighborhoodFees(fees?.delivery_fees);
 
     const hourRows = await tx<{ weekday: number; enabled: boolean; opens_at: string; closes_at: string }[]>`
       select weekday, enabled, opens_at::text, closes_at::text from public.business_hours
@@ -162,7 +168,7 @@ export const getSettings = defineService({
         : { kind, enabled: false, body: "", templateName: null, templateLanguage: null };
     });
 
-    return { profile, preferences, hours, automaticMessages, integrations: await loadIntegrationsState(tx, ctx) };
+    return { profile, preferences, deliveryFees, hours, automaticMessages, integrations: await loadIntegrationsState(tx, ctx) };
   },
 });
 
@@ -200,6 +206,24 @@ export const saveOrderPreferences = defineService({
       autoConfirmMenuOrders: input.autoConfirmMenuOrders,
       autoPrintOrders: input.autoPrintOrders,
     };
+  },
+});
+
+/** FR-280: replaces the whole list. The other preferences stay. */
+export const saveDeliveryFees = defineService({
+  name: "settings.saveDeliveryFees",
+  minRole: "admin",
+  input: saveDeliveryFeesSchema,
+  run: async ({ tx, ctx, input }): Promise<{ fees: NeighborhoodFee[] }> => {
+    const json = JSON.stringify(input.fees.map((f) => ({ neighborhood: f.neighborhood, fee_cents: f.feeCents })));
+    const [row] = await tx<{ delivery_fees: unknown }[]>`
+      insert into public.restaurant_settings (restaurant_id, delivery_fees)
+      values (${ctx.restaurantId}, ${json}::text::jsonb)
+      on conflict (restaurant_id) do update set delivery_fees = excluded.delivery_fees
+      returning delivery_fees
+    `;
+    if (row === undefined) throw new AppError("forbidden", "Your role cannot perform this action.");
+    return { fees: toNeighborhoodFees(row.delivery_fees) };
   },
 });
 

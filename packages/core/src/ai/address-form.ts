@@ -1,14 +1,16 @@
 // The address form of the chat order (ADR-049, FR-276..FR-279). Pure. A WhatsApp Flow that Uatis
 // creates and sends. The answers come from a webhook: they are data, trimmed and cut here.
 
+import { neighborhoodKey } from "../delivery-fee";
 import type { CartAddress } from "./cart";
 
 export interface GatewayFormField {
   readonly name: string;
   readonly label: string;
-  readonly type: "short_text";
+  readonly type: "short_text" | "single_choice";
   readonly required: boolean;
   readonly helper?: string;
+  readonly options?: readonly { readonly id: string; readonly title: string }[];
 }
 
 /** `POST /v1/forms` of backend-uatis. Labels hold at most 20 characters, helpers 80. */
@@ -24,9 +26,10 @@ export interface GatewayForm {
 const STREET = "mt_rua";
 const NUMBER = "mt_numero";
 const DISTRICT = "mt_bairro";
+const DISTRICT_LIST = "mt_bairro_lista";
 const EXTRA = "mt_complemento";
 
-/** The send job finds the form by this name. Change the name when the fields change. */
+/** The form with a typed neighborhood. The send job finds a form by its name. Change the name when the fields change. */
 export const ADDRESS_FORM: GatewayForm = {
   name: "Marmitop: endereço de entrega",
   definition: {
@@ -52,6 +55,67 @@ export const ADDRESS_FORM: GatewayForm = {
     ],
   },
 };
+
+/** WhatsApp shows at most 20 options, and "Outro bairro" is one of them. */
+export const MAX_FORM_NEIGHBORHOODS = 19;
+export const MAX_FORM_NEIGHBORHOOD_CHARS = 30;
+/** A neighborhood key has no underscore, so this id is never a neighborhood. */
+const OTHER_ID = "_outro";
+
+/** FNV-1a, 32 bits: a short name for one list of options, not a secret. */
+function hash(text: string): string {
+  let h = 0x811c9dc5;
+  for (const char of text) h = Math.imul(h ^ (char.codePointAt(0) ?? 0), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * FR-283: the form for these neighborhoods. No neighborhoods, too many, or a long name gives
+ * `ADDRESS_FORM`. A published form cannot change, so the name holds a hash of the options. The order
+ * of the list and the fees do not change it.
+ */
+export function addressFormFor(neighborhoods: readonly string[]): GatewayForm {
+  const fits =
+    neighborhoods.length > 0 &&
+    neighborhoods.length <= MAX_FORM_NEIGHBORHOODS &&
+    neighborhoods.every((n) => n.length <= MAX_FORM_NEIGHBORHOOD_CHARS && neighborhoodKey(n) !== "");
+  if (!fits) return ADDRESS_FORM;
+  const options = neighborhoods
+    .map((title) => ({ id: neighborhoodKey(title), title }))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  return {
+    name: `${ADDRESS_FORM.name} (${hash(JSON.stringify(options))})`,
+    definition: {
+      ...ADDRESS_FORM.definition,
+      fields: ADDRESS_FORM.definition.fields.flatMap((field): GatewayFormField[] =>
+        field.name !== DISTRICT
+          ? [field]
+          : [
+              {
+                name: DISTRICT_LIST,
+                label: "Bairro",
+                type: "single_choice",
+                required: true,
+                options: [...options, { id: OTHER_ID, title: "Outro bairro" }],
+              },
+              {
+                name: DISTRICT,
+                label: "Outro bairro",
+                type: "short_text",
+                required: false,
+                helper: "Só se o seu bairro não está na lista",
+              },
+            ],
+      ),
+    },
+  };
+}
+
+/** A picked option as text: "vila-nova" → "Vila Nova". The ingest puts the saved name back when it knows it. */
+function pickedNeighborhood(id: string | null): string | null {
+  if (id === null || id === OTHER_ID) return null;
+  return id.replace(/-/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
 
 /** `messages.reply_id` of a submitted address form. */
 export const ADDRESS_FORM_REPLY_ID = "mt:address_form";
@@ -89,7 +153,7 @@ export function addressFormOf(content: unknown): CartAddress | null {
   const address: CartAddress = {
     logradouro: answer(raw, STREET, 120),
     numero: normalizeHouseNumber(answer(raw, NUMBER, 20)),
-    bairro: answer(raw, DISTRICT, 80),
+    bairro: pickedNeighborhood(answer(raw, DISTRICT_LIST, 80)) ?? answer(raw, DISTRICT, 80),
     complemento: answer(raw, EXTRA, 80),
   };
   return Object.values(address).some((v) => v !== null) ? address : null;

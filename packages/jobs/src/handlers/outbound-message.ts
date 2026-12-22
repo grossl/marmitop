@@ -17,7 +17,7 @@
 //                           ─ no form, or 404 on it ────────▶ the same text without the form, once (FR-279)
 
 import {
-  ADDRESS_FORM,
+  addressFormFor,
   classifyOutboundSend,
   GatewayError,
   type MessageButtons,
@@ -39,6 +39,8 @@ export interface ClaimedMessage {
   readonly template: { readonly name: string; readonly language: string } | null;
   /** FR-265. Never set together with `template`. */
   readonly interactive: MessageButtons | null;
+  /** The options of the address form (FR-283). */
+  readonly neighborhoods?: readonly string[];
 }
 
 export interface SendConnection extends GatewayConnection {
@@ -118,7 +120,7 @@ export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHand
       let formId: string | undefined;
       if (message.interactive.kind === "form") {
         try {
-          formId = await gateway.ensureForm(ADDRESS_FORM);
+          formId = await gateway.ensureForm(addressFormFor(message.neighborhoods ?? []));
         } catch (error) {
           // FR-279: no message left yet, so the text can go out whatever the error is.
           const code = error instanceof GatewayError ? error.failure.kind : "unknown";
