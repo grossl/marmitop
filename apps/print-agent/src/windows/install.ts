@@ -75,15 +75,19 @@ export function uninstall(dataDir: string): void {
   reg("delete", RUN_KEY, "/v", RUN_VALUE, "/f");
   reg("delete", UNINSTALL_KEY, "/f");
   rmSync(shortcutPath(), { force: true });
-  // A running .exe cannot delete itself. The folder goes through the environment, so its name is never parsed as code.
-  spawn(
-    "powershell",
+  // A running .exe cannot delete itself, so a hidden PowerShell does it after this process ends.
+  // It is started by a second one: PowerShell does not run without a console (`detached`), and a
+  // direct child ends with its parent. The folder goes through the environment, never as code.
+  const remove =
+    "1..10 | ForEach-Object { Start-Sleep 1; Remove-Item -LiteralPath $env:MT_DIR -Recurse -Force -ErrorAction SilentlyContinue }";
+  Bun.spawnSync(
     [
+      "powershell",
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "Start-Sleep 2; Remove-Item -LiteralPath $env:MT_DIR -Recurse -Force",
+      `Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:TEMP -ArgumentList '-NoProfile','-NonInteractive','-Command','${remove}'`,
     ],
-    { env: { ...process.env, MT_DIR: dataDir }, detached: true, stdio: "ignore", windowsHide: true },
-  ).unref();
+    { env: { ...process.env, MT_DIR: dataDir }, stdout: "ignore", stderr: "ignore", windowsHide: true },
+  );
 }
