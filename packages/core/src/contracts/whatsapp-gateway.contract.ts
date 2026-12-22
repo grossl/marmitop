@@ -2,6 +2,7 @@
 // against UatisGateway (with a stub server in packages/http).
 
 import { describe, expect, test } from "bun:test";
+import { buttonSet } from "../ai/buttons";
 import { GatewayError } from "../ports/gateway-error";
 import type { WhatsAppGateway } from "../ports/whatsapp-gateway";
 
@@ -38,6 +39,18 @@ export function whatsappGatewayContract(name: string, create: () => Promise<What
           fromAddress: "pn-1",
           templateName: "pedido_recebido",
           language: "pt_BR",
+        });
+        expect(r.externalId.length).toBeGreaterThan(0);
+      });
+    });
+
+    test("sendInteractive returns an external id", async () => {
+      await withHarness(async ({ gateway }) => {
+        const r = await gateway.sendInteractive({
+          to: "+5511999990000",
+          fromAddress: "pn-1",
+          body: "Retirada ou Entrega?",
+          buttons: buttonSet("fulfillment"),
         });
         expect(r.externalId.length).toBeGreaterThan(0);
       });

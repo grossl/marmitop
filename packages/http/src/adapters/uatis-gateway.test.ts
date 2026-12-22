@@ -1,6 +1,6 @@
-// covers FR-100, FR-101, FR-107, FR-108, ADR-002, ADR-014, ADR-017 #4
+// covers FR-265, FR-271, FR-100, FR-101, FR-107, FR-108, ADR-002, ADR-014, ADR-017 #4
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { classifyOutboundSend, classifyUpstreamFailure, GatewayError } from "@mt/core";
+import { buttonSet, classifyOutboundSend, classifyUpstreamFailure, GatewayError, menuLinkButton } from "@mt/core";
 import { whatsappGatewayContract } from "@mt/core/contracts";
 
 import { FakeUatisServer } from "../testing/fake-uatis-server";
@@ -44,6 +44,66 @@ async function failure(p: Promise<unknown>): Promise<GatewayError> {
 const text = { to: "+5511999990000", fromAddress: "pn-1", body: "Olá!" };
 
 describe("UatisGateway requests", () => {
+  test("sendInteractive posts reply buttons (FR-265)", async () => {
+    await gateway.sendInteractive({ ...text, buttons: buttonSet("fulfillment") });
+    expect(server.requests.at(-1)).toMatchObject({ method: "POST", path: "/v1/messages" });
+    expect(server.requests.at(-1)?.body).toEqual({
+      to: "+5511999990000",
+      from_address: "pn-1",
+      interactive: {
+        kind: "buttons",
+        body: "Olá!",
+        buttons: [
+          { id: "mt:pickup", title: "Retirada" },
+          { id: "mt:delivery", title: "Entrega" },
+        ],
+      },
+    });
+  });
+
+  test("sendInteractive posts a list as one section with no title", async () => {
+    await gateway.sendInteractive({ ...text, buttons: buttonSet("payment") });
+    expect(server.requests.at(-1)?.body).toEqual({
+      to: "+5511999990000",
+      from_address: "pn-1",
+      interactive: {
+        kind: "list",
+        body: "Olá!",
+        button: "Escolher",
+        sections: [
+          {
+            rows: [
+              { id: "mt:pay:pix", title: "Pix" },
+              { id: "mt:pay:dinheiro", title: "Dinheiro" },
+              { id: "mt:pay:cartao_credito", title: "Cartão de crédito" },
+              { id: "mt:pay:cartao_debito", title: "Cartão de débito" },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  test("sendInteractive posts a link", async () => {
+    await gateway.sendInteractive({ ...text, buttons: menuLinkButton("https://x.test/m/abc") });
+    expect(server.requests.at(-1)?.body).toEqual({
+      to: "+5511999990000",
+      from_address: "pn-1",
+      interactive: { kind: "link", body: "Olá!", link: { title: "Ver cardápio", url: "https://x.test/m/abc" } },
+    });
+  });
+
+  test("showTyping posts to the message's typing route with no body (FR-271)", async () => {
+    await gateway.showTyping("msg/1");
+    expect(server.requests.at(-1)).toMatchObject({ method: "POST", path: "/v1/messages/msg%2F1/typing", body: null });
+  });
+
+  test("a refused interactive keeps the status and code", async () => {
+    server.scriptNext("POST /v1/messages", { kind: "status", status: 422, code: "validation_failed" });
+    const e = await failure(gateway.sendInteractive({ ...text, buttons: buttonSet("change") }));
+    expect(e.failure).toEqual({ kind: "http", status: 422, code: "validation_failed" });
+  });
+
   test("sendText posts to, from_address, and text with the Bearer key", async () => {
     await gateway.sendText(text);
     const req = server.requests.at(-1);

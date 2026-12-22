@@ -14,6 +14,7 @@ export type {
   ListMessagesInput,
   ListMessagesResult,
   SendResult,
+  SendInteractiveInput,
   SendTemplateInput,
   SendTextInput,
   UatisOrganization,

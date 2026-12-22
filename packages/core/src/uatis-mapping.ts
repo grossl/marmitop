@@ -1,6 +1,7 @@
 // backend-uatis payload mapping (ADR-002 Amendment 1, 06.api-spec.md). Pure.
 // Webhook events and `GET /v1/messages` items share one message shape, so both map here.
 
+import type { MessageButtons } from "./ai/buttons";
 import { normalizePhoneE164 } from "./br-documents";
 import { AppError } from "./errors";
 
@@ -258,6 +259,23 @@ export function buildUatisSendTemplateBody(input: {
     from_address: input.fromAddress,
     template: { name: input.templateName, language: input.language, components: [] as unknown[] },
   };
+}
+
+/** `interactive` of `POST /v1/messages` (FR-265). A list goes out as one section with no title. */
+export function buildUatisSendInteractiveBody(input: {
+  to: string;
+  fromAddress: string;
+  body: string;
+  buttons: MessageButtons;
+}) {
+  const { body, buttons } = input;
+  const interactive =
+    buttons.kind === "buttons"
+      ? { kind: "buttons" as const, body, buttons: buttons.buttons }
+      : buttons.kind === "list"
+        ? { kind: "list" as const, body, button: buttons.button, sections: [{ rows: buttons.rows }] }
+        : { kind: "link" as const, body, link: buttons.link };
+  return { to: input.to, from_address: input.fromAddress, interactive };
 }
 
 /** The `201` body of `POST /v1/messages`. */

@@ -265,6 +265,9 @@ export class FakeUatisServer {
     if (req.headers.get("authorization") !== `Bearer ${this.apiKey}`) {
       return error(401, "unauthorized", "Invalid API key.");
     }
+    if (req.method === "POST" && /^\/v1\/messages\/[^/]+\/typing$/.test(url.pathname)) {
+      return new Response(null, { status: 204 });
+    }
     if (req.method === "POST" && url.pathname === "/v1/messages") return this.send(body);
     if (req.method === "GET" && url.pathname === "/v1/messages") return this.list(url.searchParams);
     if (req.method === "GET" && url.pathname === "/v1/templates/approved") {
@@ -382,14 +385,20 @@ export class FakeUatisServer {
 
   private send(raw: unknown): Response {
     if (typeof raw !== "object" || raw === null) return error(400, "validation_failed", "Body must be JSON.");
-    const b = raw as { to?: unknown; from_address?: unknown; text?: { body?: unknown }; template?: { name?: unknown } };
+    const b = raw as {
+      to?: unknown;
+      from_address?: unknown;
+      text?: { body?: unknown };
+      template?: { name?: unknown };
+      interactive?: { body?: unknown };
+    };
     if (typeof b.to !== "string" || !/^\+?[1-9]\d{7,14}$/.test(b.to)) {
       return error(422, "validation_failed", "Must be E.164.");
     }
-    const parts = [b.text, b.template].filter((p) => p !== undefined);
-    if (parts.length !== 1) return error(422, "validation_failed", "Send exactly one of text, media, or template.");
+    const parts = [b.text, b.template, b.interactive].filter((p) => p !== undefined);
+    if (parts.length !== 1) return error(422, "validation_failed", "Send exactly one kind of content.");
     if (!this.lineConnected) return error(422, "whatsapp_disconnected", "This WhatsApp line is disconnected.");
-    if (b.text !== undefined && this.enforceWindow) {
+    if (b.template === undefined && this.enforceWindow) {
       const cutoff = Date.now() - 24 * 3600_000;
       const inbound = this.rows.some(
         (r) => r.direction === "in" && r.contact_address === b.to && Date.parse(r.created_at) > cutoff,
@@ -399,7 +408,9 @@ export class FakeUatisServer {
     const content =
       b.text !== undefined
         ? { version: "1", type: "text", kind: "text", text: String(b.text.body ?? "") }
-        : { version: "1", type: "data", kind: "template", data: { name: b.template?.name } };
+        : b.interactive !== undefined
+          ? { version: "1", type: "data", kind: "interactive", data: b.interactive }
+          : { version: "1", type: "data", kind: "template", data: { name: b.template?.name } };
     const row: FakeUatisRow = {
       id: randomUUID(),
       conversation_id: this.conversationFor(b.to),

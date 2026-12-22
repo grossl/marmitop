@@ -1,5 +1,6 @@
 // WhatsAppGateway port (ADR-002, ADR-014; FR-100, FR-101). Adapters: UatisGateway (http), FakeGateway.
 
+import type { MessageButtons } from "../ai/buttons";
 import type { GatewayMessage, MessageDirection, MessageStatus } from "../uatis-mapping";
 
 export interface SendTextInput {
@@ -15,6 +16,11 @@ export interface SendTemplateInput {
   readonly fromAddress: string;
   readonly templateName: string;
   readonly language: string;
+}
+
+/** FR-265. `body` is the text above the buttons, and the whole message when the buttons are refused. */
+export interface SendInteractiveInput extends SendTextInput {
+  readonly buttons: MessageButtons;
 }
 
 export interface SendResult {
@@ -85,12 +91,16 @@ export interface UatisWebhookDelivery {
 export type ConnectionCheck = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
 /**
- * Failures throw `GatewayError`. `sendText` and `sendTemplate` are at-most-once for the caller
- * once the request has left (ADR-017): the port has no idempotency key.
+ * Failures throw `GatewayError`. `sendText`, `sendTemplate`, and `sendInteractive` are at-most-once
+ * for the caller once the request has left (ADR-017): the port has no idempotency key.
  */
 export interface WhatsAppGateway {
   sendText(input: SendTextInput): Promise<SendResult>;
   sendTemplate(input: SendTemplateInput): Promise<SendResult>;
+  /** Reply buttons, a list, or one link (FR-265). A 422 `validation_failed` means that nothing was sent. */
+  sendInteractive(input: SendInteractiveInput): Promise<SendResult>;
+  /** Shows "digitando…" for an inbound message and marks it as read (FR-271). */
+  showTyping(externalId: string): Promise<void>;
   listMessages(input?: ListMessagesInput): Promise<ListMessagesResult>;
   listApprovedTemplates(): Promise<readonly ApprovedTemplate[]>;
   /** FR-086: one cheap call that proves the base URL and key work. */
