@@ -1,5 +1,6 @@
 // covers FR-254, NFR-064
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 
 import { runOnce } from "./agent";
 import { loadConfig } from "./config";
