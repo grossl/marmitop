@@ -9,11 +9,19 @@
 //        own sends only after POST /v1/messages returns, so an echo can arrive
 //        first; storing it would duplicate the message (06.api-spec.md).
 
-import { type GatewayMessage, type MessageFailure, type MessageStatus, nextMessageStatus } from "@mt/core";
+import {
+  addressFormBody,
+  findNeighborhood,
+  type GatewayMessage,
+  type MessageFailure,
+  type MessageStatus,
+  nextMessageStatus,
+} from "@mt/core";
 import type { Tx } from "@mt/db";
 
 import type { ServiceDeps } from "../../deps";
 import { ingestInboundMessage } from "../messaging/ingest-inbound";
+import { loadOrderSettings } from "../orders/order-settings";
 import { afterInboundMessage } from "./after-inbound";
 import type { AutomaticResult } from "./automatic";
 import { resendFormAsText } from "../ai/address-form";
@@ -66,6 +74,17 @@ export async function applyStatusUpdate(
   return { action: "status_updated", status: next };
 }
 
+/** FR-283: a picked neighborhood takes the name that the restaurant saved, in the address and in the text. */
+async function withSavedNeighborhood(tx: Tx, restaurantId: string, message: GatewayMessage): Promise<GatewayMessage> {
+  const form = message.addressForm;
+  if (!form?.bairro) return message;
+  const { deliveryFees } = await loadOrderSettings(tx, restaurantId);
+  const saved = findNeighborhood(deliveryFees, form.bairro);
+  if (saved === null) return message;
+  const addressForm = { ...form, bairro: saved.neighborhood };
+  return { ...message, addressForm, body: addressFormBody(addressForm) };
+}
+
 /** Runs in the caller's transaction, under the restaurant's `system` context. */
 export async function applyGatewayMessage(
   tx: Tx,
@@ -94,11 +113,12 @@ export async function applyGatewayMessage(
     return { action: "ignored", reason: "no_phone" };
   }
 
+  const { body, addressForm } = await withSavedNeighborhood(tx, restaurantId, message);
   const ingest = await ingestInboundMessage(tx, restaurantId, {
     phone: message.contactAddress,
-    body: message.body,
+    body,
     replyId: message.replyId,
-    formAnswers: message.addressForm ?? null,
+    formAnswers: addressForm ?? null,
     externalId: message.externalId,
     receivedAt: message.createdAt,
   });
@@ -114,7 +134,7 @@ export async function applyGatewayMessage(
     conversationId: ingest.conversationId,
     conversationCreated: ingest.conversationCreated,
     messageId: ingest.messageId,
-    body: message.body,
+    body,
     replyId: message.replyId,
   });
   // message.received (FR-146) was emitted by ingestInboundMessage, in this transaction.

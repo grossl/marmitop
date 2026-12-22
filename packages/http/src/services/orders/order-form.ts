@@ -4,7 +4,7 @@
 // products offered today and the restaurant's order settings. The server
 // still re-checks all of it in `createOrder` (ADR-006).
 
-import { weekdayInTimezone } from "@mt/core";
+import { type NeighborhoodFee, weekdayInTimezone } from "@mt/core";
 import { z } from "zod";
 
 import { defineService } from "../../service";
@@ -29,6 +29,7 @@ export interface FormProduct {
 export interface OrderFormData {
   readonly allowPickup: boolean;
   readonly deliveryFeeCents: number;
+  readonly deliveryFees: readonly NeighborhoodFee[];
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly codigoMunicipio: string | null;
@@ -66,6 +67,7 @@ export const getOrderFormData = defineService({
     return {
       allowPickup: settings.allowPickup,
       deliveryFeeCents: settings.deliveryFeeCents,
+      deliveryFees: settings.deliveryFees,
       cidade: settings.cidade,
       uf: settings.uf,
       codigoMunicipio: settings.codigoMunicipio,

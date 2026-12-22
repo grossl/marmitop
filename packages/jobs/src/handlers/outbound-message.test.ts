@@ -1,6 +1,6 @@
-// covers FR-277, FR-279, FR-265, FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
+// covers FR-283, FR-277, FR-279, FR-265, FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
 import { beforeEach, describe, expect, test } from "bun:test";
-import { buttonSet, FakeGateway, GatewayError } from "@mt/core";
+import { addressFormFor, buttonSet, FakeGateway, GatewayError } from "@mt/core";
 import { QUEUES } from "@mt/db";
 
 import type { JobContext } from "../framework/types";
@@ -95,6 +95,15 @@ describe("mt_outbound_messages handler", () => {
     const [formId] = [...gateway.forms.values()];
     expect(formId).toBeDefined();
     expect(gateway.sentInteractives).toMatchObject([{ buttons: buttonSet("address"), formId }]);
+  });
+
+  test("the address form lists the neighborhoods of the restaurant (FR-283)", async () => {
+    withButtons("address");
+    if (store.claimResult.kind !== "claimed") throw new Error("not claimed");
+    const { message } = store.claimResult;
+    store.claimResult = { ...store.claimResult, message: { ...message, neighborhoods: ["Centro"] } };
+    expect(await handler().run(ctx())).toEqual({ kind: "ok" });
+    expect([...gateway.forms.keys()]).toEqual([addressFormFor(["Centro"]).name]);
   });
 
   test.each([

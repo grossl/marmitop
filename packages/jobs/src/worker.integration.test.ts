@@ -92,6 +92,15 @@ describe("DbOutboundStore with the send handler", () => {
     });
   });
 
+  test("the address form gets the neighborhoods of the restaurant (FR-283)", async () => {
+    const id = await pendingMessage("Qual é o endereço?");
+    await db`update public.messages set interactive = ${JSON.stringify(buttonSet("address"))}::text::jsonb where id = ${id}`;
+    await db`update public.restaurant_settings set delivery_fees = '[{"neighborhood":"Centro","fee_cents":500}]'::jsonb
+             where restaurant_id = ${a.restaurantId}`;
+    const claim = await new DbOutboundStore(deps).claim(a.restaurantId, id);
+    expect(claim).toMatchObject({ kind: "claimed", message: { neighborhoods: ["Centro"] } });
+  });
+
   test("a pending message gets an external id and sent; a second run sends nothing (FR-101)", async () => {
     const id = await pendingMessage();
     const before = gateway.sentTexts.length;

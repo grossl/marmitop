@@ -1,4 +1,4 @@
-// covers FR-230, FR-231, FR-232, FR-233, FR-234, FR-235, FR-236, FR-238, FR-239, FR-240, FR-241, ADR-006, ADR-033, ADR-035, ADR-036, NFR-001
+// covers FR-281, FR-284, FR-230, FR-231, FR-232, FR-233, FR-234, FR-235, FR-236, FR-238, FR-239, FR-240, FR-241, ADR-006, ADR-033, ADR-035, ADR-036, NFR-001
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AppError, FixedClock } from "@mt/core";
 import type { Db } from "@mt/db";
@@ -399,5 +399,34 @@ describe("rate limit (FR-235)", () => {
       select subject_id::text from public.rate_counters where class = 'menu_order_client'`;
     // subject_id is a uuid column, so it cannot hold an address; the subject is the hash.
     expect(rows.map((r) => r.subject_id)).toContain(clientRateSubject("203.0.113.7", a.restaurantId));
+  });
+});
+
+describe("delivery fee by neighborhood (ADR-050)", () => {
+  const setFees = (json: string) =>
+    db`update public.restaurant_settings set delivery_fees = ${json}::text::jsonb where restaurant_id = ${a.restaurantId}`;
+  afterAll(async () => {
+    await setFees("[]");
+  });
+
+  test("the menu lists the fees, and the draft and its order use them (FR-281, FR-284)", async () => {
+    const base = (await preparePublicOrder(deps, publicId, order({ fulfillment: "pickup" }))).totalCents;
+    await setFees('[{"neighborhood":"Centro","fee_cents":1300}]');
+    const menu = await getPublicMenu(deps, publicId);
+    expect(menu?.deliveryFees).toEqual([{ neighborhood: "Centro", feeCents: 1300 }]);
+    const draft = await preparePublicOrder(deps, publicId, order({ bairro: "CENTRO" }));
+    expect(draft.totalCents).toBe(base + 1300);
+    await simulateInboundMessage(deps, userCtx(a.restaurantId, a.adminId, "admin"), {
+      phone: nextPhone(),
+      body: draft.whatsappText,
+    });
+    const [row] = await db<{ delivery_fee_cents: number }[]>`
+      select o.delivery_fee_cents from public.orders o join public.menu_order_drafts d on d.order_id = o.id
+      where d.restaurant_id = ${a.restaurantId} and d.reference = ${draft.reference}`;
+    expect(row?.delivery_fee_cents).toBe(1300);
+    // A later change of the list leaves the order alone.
+    await setFees("[]");
+    const other = await preparePublicOrder(deps, publicId, order());
+    expect(other.totalCents).toBe(base + (menu?.deliveryFeeCents ?? 0));
   });
 });

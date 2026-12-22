@@ -10,10 +10,12 @@ import {
   type CartAddress,
   type CartState,
   type CartChange,
+  type DeliveryFees,
   checkCartChange,
   checkPlaceOrder,
   CONFIRM_ID_PREFIX,
   confirmButtonId,
+  deliveryFeeFor,
   dropShortChange,
   formatBRL,
   isCustomerName,
@@ -75,6 +77,10 @@ const CHANGE_ERRORS = {
   change_not_cash: "Change is only for dinheiro. Nothing was recorded.",
   change_amount_required: "Ask 'Para quanto?'. Nothing was recorded.",
 } as const;
+
+/** The fee of a complete cart. Retirada has no neighborhood, and its total ignores the fee. */
+const cartFee = (settings: DeliveryFees, cart: CartState): number =>
+  deliveryFeeFor(settings, cart.address.bairro) ?? settings.deliveryFeeCents;
 
 const MAX_ISSUES = 3;
 
@@ -160,9 +166,11 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   });
   const addressed = await withSavedAddress(tx, scope, patched);
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
+  // FR-282: null until the neighborhood is known. The total then counts the items only.
+  const fee = deliveryFeeFor(settings, addressed.address.bairro);
   let total: ReturnType<typeof quoteCart>;
   try {
-    total = quoteCart({ cart: addressed, menu, deliveryFeeCents: settings.deliveryFeeCents, weekday });
+    total = quoteCart({ cart: addressed, menu, deliveryFeeCents: fee ?? 0, weekday });
   } catch (e) {
     if (e instanceof AppError) return fail(codeOf(e), "An item is not on today's menu or needs a valid size.");
     throw e;
@@ -189,8 +197,8 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     payment_method: next.paymentMethod,
     change_for: next.changeForCents === null ? null : formatBRL(next.changeForCents),
     subtotal: formatBRL(total.subtotalCents),
-    delivery_fee: delivery ? formatBRL(settings.deliveryFeeCents) : null,
-    total: formatBRL(delivery ? total.subtotalCents + settings.deliveryFeeCents : total.subtotalCents),
+    delivery_fee: delivery && fee !== null ? formatBRL(fee) : null,
+    total: delivery ? (fee === null ? null : formatBRL(total.subtotalCents + fee)) : formatBRL(total.subtotalCents),
     missing: missingCartFields(next),
   });
 }
@@ -239,7 +247,7 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   let total: ReturnType<typeof quoteCart>;
   try {
-    total = quoteCart({ cart: cart.state, menu, deliveryFeeCents: settings.deliveryFeeCents, weekday });
+    total = quoteCart({ cart: cart.state, menu, deliveryFeeCents: cartFee(settings, cart.state), weekday });
   } catch (e) {
     if (e instanceof AppError) return fail(codeOf(e), "An item is no longer on today's menu.");
     throw e;
@@ -330,7 +338,7 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   const orderSettings = await loadOrderSettings(tx, scope.restaurantId);
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   try {
-    const quote = quoteCart({ cart: cart.state, menu, deliveryFeeCents: orderSettings.deliveryFeeCents, weekday });
+    const quote = quoteCart({ cart: cart.state, menu, deliveryFeeCents: cartFee(orderSettings, cart.state), weekday });
     const current = dropShortChange(cart.state, quote.totalCents);
     if (current !== cart.state) {
       await saveCart(tx, scope.restaurantId, scope.conversationId, cart, current);

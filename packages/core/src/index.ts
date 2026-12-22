@@ -10,6 +10,7 @@ export type { NullBillingProviderOptions } from "./billing/billing-providers";
 export { NullBillingProvider, RecordingBillingProvider } from "./billing/billing-providers";
 export * from "./br-documents";
 export * from "./business-hours";
+export * from "./delivery-fee";
 export * from "./errors";
 export type { FakeWebhook, ManagementMethod, RecordedCall, ScriptedSend, SimulateInbound } from "./fakes/fake-gateway";
 export { FakeGateway } from "./fakes/fake-gateway";

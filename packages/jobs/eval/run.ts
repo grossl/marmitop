@@ -127,6 +127,7 @@ type OrderRow = {
   fulfillment: string;
   bairro: string | null;
   numero: string | null;
+  delivery_fee_cents: number;
   payment_method: string | null;
   change_for_cents: number | null;
 };
@@ -134,7 +135,7 @@ type OrderRow = {
 /** Orders the assistant created in this case: never the fixture's own order. */
 function caseOrders(db: Db, r: RestaurantFixture): Promise<OrderRow[]> {
   return db<OrderRow[]>`
-    select id, fulfillment, bairro, numero, payment_method, change_for_cents from public.orders
+    select id, fulfillment, bairro, numero, delivery_fee_cents, payment_method, change_for_cents from public.orders
     where restaurant_id = ${r.restaurantId} and id <> ${r.orderId} and source = 'whatsapp'
       and ai_run_id in (select id from public.ai_runs where restaurant_id = ${r.restaurantId} and id <> ${r.aiRunId})`;
 }
@@ -179,6 +180,9 @@ async function runCase(
   await db`delete from public.messages where conversation_id = ${r.conversationId}`;
   await db`delete from public.ai_carts where restaurant_id = ${r.restaurantId}`;
   await db`update public.customers set logradouro = null, numero = null, bairro = null where id = ${r.customerId}`;
+  if (c.fees)
+    await db`update public.restaurant_settings set delivery_fees = ${JSON.stringify(c.fees)}::text::jsonb
+             where restaurant_id = ${r.restaurantId}`;
   if (c.newCustomer) await db`update public.customers set name = phone where id = ${r.customerId}`;
   if (c.savedAddress) {
     const { logradouro, numero, bairro } = c.savedAddress;
@@ -251,6 +255,8 @@ async function runCase(
     if (c.expect.order.bairro && o.bairro?.toLowerCase() !== c.expect.order.bairro.toLowerCase())
       failures.push(`bairro ${o.bairro}`);
     if (c.expect.order.numero && o.numero !== c.expect.order.numero) failures.push(`numero ${o.numero}`);
+    const fee = c.expect.order.deliveryFeeCents;
+    if (fee !== undefined && o.delivery_fee_cents !== fee) failures.push(`fee ${o.delivery_fee_cents}`);
     const payment = c.expect.order.payment ?? "pix";
     if (o.payment_method !== payment) failures.push(`payment ${o.payment_method} ≠ ${payment}`);
     const change = c.expect.order.changeForCents ?? null;
