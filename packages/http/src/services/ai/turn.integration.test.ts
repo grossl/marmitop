@@ -70,6 +70,47 @@ beforeEach(async () => {
 afterAll(async () => db.end());
 
 describe("runAiTurn", () => {
+  test("reply_with_buttons is the only message of its turn (FR-265)", async () => {
+    const item = { menu_item_id: a.menuItemId, size_id: a.menuItemSizeId, quantity: 1, notes: null };
+    const cart = {
+      items: [item],
+      fulfillment: null,
+      address: null,
+      customer_name: null,
+      payment_method: null,
+      change: null,
+    };
+    const trigger = await inbound("1 marmita");
+    const model = new ScriptedAssistantModel([
+      {
+        tools: [
+          { name: "update_cart", input: cart },
+          { name: "reply_with_buttons", input: { text: "Retirada ou Entrega?", buttons: "fulfillment" } },
+        ],
+      },
+      { text: "Retirada ou Entrega?" },
+    ]);
+    const out = await runAiTurn(deps, model, job(trigger));
+    expect(out).toMatchObject({ kind: "done", status: "replied" });
+    const rows = await db`select id from public.messages where ai_run_id = ${out.runId}`;
+    expect(rows).toHaveLength(1);
+  });
+
+  test("a failed tool in the same response stops the buttons", async () => {
+    const trigger = await inbound("1 marmita");
+    const model = new ScriptedAssistantModel([
+      {
+        tools: [
+          { name: "update_cart", input: { items: "bad" } },
+          { name: "reply_with_buttons", input: { text: "Retirada ou Entrega?", buttons: "fulfillment" } },
+        ],
+      },
+      { text: "Qual marmita você quer?" },
+    ]);
+    await runAiTurn(deps, model, job(trigger));
+    expect((await lastRun())?.tool_calls.map((c) => c.error_code)).toEqual(["invalid_input", "previous_tool_failed"]);
+  });
+
   test("a reply goes out with ai_run_id and one ai.reply usage row", async () => {
     const trigger = await inbound("oi, tem marmita hoje?");
     const model = new ScriptedAssistantModel([{ text: "Oi! Temos sim. O que vai querer?" }]);
@@ -108,7 +149,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: [item], fulfillment: null, address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: [item],
+              fulfillment: null,
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { text: "Anotei! Retirada ou entrega?" },
@@ -119,7 +170,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: null, fulfillment: "pickup", address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: null,
+              fulfillment: "pickup",
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { tools: [{ name: "send_order_summary", input: {} }] },
@@ -133,7 +194,7 @@ describe("runAiTurn", () => {
 
     const [o] = await db<{ source: string; ai_run_id: string; payment_method: string | null }[]>`
       select source, ai_run_id, payment_method from public.orders where restaurant_id = ${a.restaurantId} and ai_run_id = ${out.runId}`;
-    expect(o).toEqual({ source: "whatsapp", ai_run_id: out.runId, payment_method: null });
+    expect(o).toEqual({ source: "whatsapp", ai_run_id: out.runId, payment_method: "pix" });
   });
 
   test("a turn that sent the summary sends no second text (FR-210)", async () => {
@@ -143,7 +204,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: [item], fulfillment: "pickup", address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: [item],
+              fulfillment: "pickup",
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { tools: [{ name: "send_order_summary", input: {} }] },
@@ -165,7 +236,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: [item], fulfillment: "pickup", address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: [item],
+              fulfillment: "pickup",
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { tools: [{ name: "send_order_summary", input: {} }] },

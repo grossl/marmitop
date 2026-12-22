@@ -1,6 +1,6 @@
-// covers FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
+// covers FR-265, FR-266, FR-267, FR-268, FR-270, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { FixedClock } from "@mt/core";
+import { buttonSet, confirmButtonId, FixedClock } from "@mt/core";
 import { type Db, withRestaurantContext } from "@mt/db";
 import { createTestDb, type RestaurantFixture, seedRestaurant } from "@mt/db/test-harness";
 
@@ -27,14 +27,18 @@ const run = (name: string, input: unknown, s: AiToolScope = scope) =>
   );
 const json = (c: string) => JSON.parse(c) as Record<string, unknown>;
 
-async function inbound(body: string, at: Date): Promise<void> {
-  await db`insert into public.messages (restaurant_id, conversation_id, direction, body, status, created_at)
-           values (${a.restaurantId}, ${a.conversationId}, 'in', ${body}, 'delivered', ${at})`;
+async function inbound(body: string, at: Date, replyId: string | null = null): Promise<void> {
+  await db`insert into public.messages (restaurant_id, conversation_id, direction, body, status, reply_id, created_at)
+           values (${a.restaurantId}, ${a.conversationId}, 'in', ${body}, 'delivered', ${replyId}, ${at})`;
 }
 
 beforeAll(async () => {
   db = await createTestDb();
-  deps = createTestServiceDeps(db, { clock: new FixedClock(NOW.toISOString()) });
+  deps = createTestServiceDeps(
+    db,
+    { clock: new FixedClock(NOW.toISOString()) },
+    { dashboardUrl: "https://marmitop.test" },
+  );
   a = await seedRestaurant(db, "tools-a");
   b = await seedRestaurant(db, "tools-b");
   // The seed opens Monday only. Open every weekday all day for both restaurants.
@@ -75,6 +79,8 @@ const cartInput = (
   fulfillment,
   address: address && { logradouro: null, numero: null, bairro: null, complemento: null, ...address },
   customer_name: null,
+  payment_method: "pix" as string | null,
+  change: null as { needed: boolean; amount_brl: number | null } | null,
 });
 
 describe("search_menu", () => {
@@ -160,7 +166,7 @@ describe("summary and place_order", () => {
       select source, payment_method, ai_run_id, logradouro from public.orders where restaurant_id = ${a.restaurantId} and code = ${code}`;
     expect(o).toEqual({
       source: "whatsapp",
-      payment_method: null,
+      payment_method: "pix",
       ai_run_id: scope.runId,
       logradouro: "Rua das Flores",
     });
@@ -463,5 +469,243 @@ describe("tenant isolation: summary, order, handoff", () => {
 describe("unknown tool", () => {
   test("returns unknown_tool", async () => {
     expect(await run("drop_tables", {})).toMatchObject({ ok: false, errorCode: "unknown_tool" });
+  });
+});
+
+describe("payment (FR-273, FR-274)", () => {
+  const pay = (
+    payment_method: string | null,
+    change: { needed: boolean; amount_brl: number | null } | null = null,
+    fulfillment: "pickup" | "delivery" = "pickup",
+  ) => run("update_cart", { ...cartInput(fulfillment), payment_method, change });
+  /** "R$ 44,00" → 4400 */
+  const cents = (brl: unknown) => Number(String(brl).replace(/\D/g, ""));
+  const cartRow = async () =>
+    (
+      await db<
+        { payment_method: string | null; change_answered: boolean; change_for_cents: number | null; version: number }[]
+      >`
+      select payment_method, change_answered, change_for_cents, version from public.ai_carts
+      where conversation_id = ${a.conversationId} and status = 'open'`
+    )[0];
+  async function order() {
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    await inbound("sim", new Date(NOW.getTime() + 1000));
+    const placed = await run("place_order", {});
+    expect(placed.ok).toBe(true);
+    const [o] = await db<{ payment_method: string; change_for_cents: number | null }[]>`
+      select payment_method, change_for_cents from public.orders
+      where restaurant_id = ${a.restaurantId} and code = ${json(placed.content).code as string}`;
+    return o;
+  }
+
+  test("a cart with no method is not complete", async () => {
+    expect(json((await pay(null)).content).missing).toEqual(["payment_method"]);
+    expect(await run("send_order_summary", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+  });
+  test.each(["pix", "cartao_credito", "cartao_debito"])("%s reaches the order", async (method) => {
+    expect(json((await pay(method)).content).missing).toEqual([]);
+    expect(await order()).toEqual({ payment_method: method, change_for_cents: null });
+  });
+  test("cash asks for change; 1000 reais is 100,000 cents", async () => {
+    expect(json((await pay("dinheiro")).content).missing).toEqual(["change"]);
+    const r = json((await pay(null, { needed: true, amount_brl: 1000 })).content);
+    expect(r).toMatchObject({ payment_method: "dinheiro", missing: [] });
+    expect(await cartRow()).toMatchObject({ change_answered: true, change_for_cents: 100_000 });
+    expect(await order()).toEqual({ payment_method: "dinheiro", change_for_cents: 100_000 });
+  });
+  test("cash without change", async () => {
+    expect(json((await pay("dinheiro", { needed: false, amount_brl: null })).content).missing).toEqual([]);
+    expect(await order()).toEqual({ payment_method: "dinheiro", change_for_cents: null });
+  });
+  test("bad change answers are refused and record nothing", async () => {
+    expect(await pay("pix", { needed: true, amount_brl: 100 })).toMatchObject({ errorCode: "change_not_cash" });
+    expect(await pay("dinheiro", { needed: true, amount_brl: null })).toMatchObject({
+      errorCode: "change_amount_required",
+    });
+    const total = json((await pay("dinheiro")).content).total as string;
+    const before = await cartRow();
+    const low = await pay(null, { needed: true, amount_brl: cents(total) / 100 - 0.01 });
+    expect(low).toMatchObject({ ok: false, errorCode: "change_too_low" });
+    expect(low.content).toContain(total);
+    expect(await cartRow()).toEqual(before);
+    expect((await pay(null, { needed: true, amount_brl: cents(total) / 100 })).ok).toBe(true);
+  });
+  test("a higher total clears the change", async () => {
+    const total = cents(json((await pay("dinheiro")).content).total);
+    await pay(null, { needed: true, amount_brl: total / 100 });
+    const more = { ...cartInput("pickup"), payment_method: null };
+    more.items[0]!.quantity = 5;
+    expect(json((await run("update_cart", more)).content).missing).toEqual(["change"]);
+    expect(await cartRow()).toMatchObject({ change_answered: false, change_for_cents: null });
+  });
+  test("a menu price change clears the change in the summary and in place_order", async () => {
+    const [size] = await db<{ price_cents: number }[]>`
+      select price_cents from public.menu_item_sizes where id = ${a.menuItemSizeId}`;
+    const setPrice = (p: number) =>
+      db`update public.menu_item_sizes set price_cents = ${p} where id = ${a.menuItemSizeId}`;
+    try {
+      const total = cents(json((await pay("dinheiro")).content).total);
+      await pay(null, { needed: true, amount_brl: total / 100 });
+      await setPrice(size!.price_cents * 3);
+      expect(await run("send_order_summary", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+      expect(await cartRow()).toMatchObject({ change_answered: false });
+
+      await setPrice(size!.price_cents);
+      await pay(null, { needed: true, amount_brl: total / 100 });
+      expect((await run("send_order_summary", {})).ok).toBe(true);
+      await inbound("sim", new Date(NOW.getTime() + 1000));
+      await setPrice(size!.price_cents * 3);
+      const placed = await run("place_order", {});
+      expect(placed).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+      expect(json(placed.content).missing).toEqual(["change"]);
+    } finally {
+      await setPrice(size!.price_cents);
+    }
+  });
+  test("a summary sent before this release cannot become an order without a method", async () => {
+    await pay("pix");
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    await db`update public.ai_carts set payment_method = null where conversation_id = ${a.conversationId}`;
+    await inbound("sim", new Date(NOW.getTime() + 1000));
+    expect(await run("place_order", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+  });
+  test("a second order asks for the payment again", async () => {
+    await pay("pix");
+    await order();
+    expect(json((await pay(null)).content).missing).toEqual(["payment_method"]);
+  });
+});
+
+describe("reply_with_buttons (FR-265..FR-267)", () => {
+  const reply = (buttons: string, s: AiToolScope = scope) =>
+    run("reply_with_buttons", { text: "Escolha uma opção:", buttons }, s);
+  const sent = () => db<{ body: string; interactive: unknown }[]>`
+    select body, interactive from public.messages where ai_run_id = ${scope.runId} order by created_at`;
+  const fill = (fulfillment: "pickup" | null, payment_method: string | null) =>
+    run("update_cart", { ...cartInput(fulfillment), payment_method });
+
+  test("fulfillment sends the two buttons and silences the turn", async () => {
+    await fill(null, null);
+    expect(await reply("fulfillment")).toMatchObject({ ok: true, silencesReply: true });
+    expect([...(await sent())]).toEqual([{ body: "Escolha uma opção:", interactive: buttonSet("fulfillment") }]);
+  });
+  test("payment sends the list; change sends Sem troco", async () => {
+    await fill("pickup", null);
+    expect((await reply("payment")).ok).toBe(true);
+    expect((await sent())[0]?.interactive).toEqual(buttonSet("payment"));
+    await db`delete from public.messages where ai_run_id = ${scope.runId}`;
+    await fill(null, "dinheiro");
+    expect((await reply("change")).ok).toBe(true);
+    expect((await sent())[0]?.interactive).toEqual(buttonSet("change"));
+  });
+  test("menu sends the public menu link", async () => {
+    await db`update public.restaurants set phone = '+5511999990000' where id = ${a.restaurantId}`;
+    const [r] = await db<
+      { public_id: string }[]
+    >`select public_id from public.restaurants where id = ${a.restaurantId}`;
+    expect((await reply("menu")).ok).toBe(true);
+    expect((await sent())[0]?.interactive).toEqual({
+      kind: "link",
+      link: { title: "Ver cardápio", url: `https://marmitop.test/m/${r!.public_id}` },
+    });
+  });
+  test("no phone or no dashboard URL: menu_link_unavailable", async () => {
+    await db`update public.restaurants set phone = null where id = ${a.restaurantId}`;
+    expect(await reply("menu")).toMatchObject({ ok: false, errorCode: "menu_link_unavailable" });
+    await db`update public.restaurants set phone = '+5511999990000' where id = ${a.restaurantId}`;
+    const plain = createTestServiceDeps(db, { clock: new FixedClock(NOW.toISOString()) });
+    const r = await withRestaurantContext(
+      db,
+      toDbContext(systemCtx(a.restaurantId)),
+      (tx) => runAiTool(tx, plain, scope, "reply_with_buttons", { text: "x", buttons: "menu" }),
+      plain.contextOptions,
+    );
+    expect(r).toMatchObject({ ok: false, errorCode: "menu_link_unavailable" });
+  });
+  test("not_needed: an empty cart, or a value that is already set", async () => {
+    for (const set of ["fulfillment", "payment", "change"])
+      expect(await reply(set)).toMatchObject({ ok: false, errorCode: "not_needed" });
+    await fill("pickup", "pix");
+    for (const set of ["fulfillment", "payment", "change"])
+      expect(await reply(set)).toMatchObject({ ok: false, errorCode: "not_needed" });
+    await run("update_cart", {
+      ...cartInput(null),
+      payment_method: "dinheiro",
+      change: { needed: false, amount_brl: null },
+    });
+    expect(await reply("change")).toMatchObject({ ok: false, errorCode: "not_needed" });
+    expect(await sent()).toHaveLength(0);
+  });
+  test("pickup off: pickup_disabled", async () => {
+    await fill(null, null);
+    await db`update public.restaurant_settings set allow_pickup = false where restaurant_id = ${a.restaurantId}`;
+    expect(await reply("fulfillment")).toMatchObject({ ok: false, errorCode: "pickup_disabled" });
+    await db`update public.restaurant_settings set allow_pickup = true where restaurant_id = ${a.restaurantId}`;
+  });
+  test("one AI message per run, and none after a failed tool", async () => {
+    await fill(null, null);
+    expect(await reply("fulfillment", { ...scope, previousToolFailed: true })).toMatchObject({
+      errorCode: "previous_tool_failed",
+    });
+    expect((await reply("fulfillment")).ok).toBe(true);
+    expect(await reply("fulfillment")).toMatchObject({ ok: false, errorCode: "already_replied" });
+  });
+  test("a person paused the conversation: paused", async () => {
+    await fill(null, null);
+    await db`update public.conversations set ai_mode = 'paused', ai_pause_reason = 'manual' where id = ${a.conversationId}`;
+    expect(await reply("fulfillment")).toMatchObject({ ok: false, errorCode: "paused" });
+    await db`update public.conversations set ai_mode = 'auto', ai_pause_reason = null where id = ${a.conversationId}`;
+  });
+  test("the text has 1 to 1,000 characters", async () => {
+    for (const text of ["", "x".repeat(1001)])
+      expect(await run("reply_with_buttons", { text, buttons: "menu" })).toMatchObject({ errorCode: "invalid_input" });
+  });
+});
+
+describe("summary buttons and stale taps (FR-268, FR-270)", () => {
+  const openCart = async () =>
+    (
+      await db<{ id: string; version: number; summary_version: number | null }[]>`
+      select id, version, summary_version from public.ai_carts
+      where conversation_id = ${a.conversationId} and status = 'open'`
+    )[0]!;
+  const summary = async () =>
+    (
+      await db<{ interactive: { buttons: { id: string; title: string }[] } | null }[]>`
+      select interactive from public.messages where ai_run_id = ${scope.runId} order by created_at desc, id desc limit 1`
+    )[0]!;
+  const later = new Date(NOW.getTime() + 1000);
+
+  test("the summary carries Confirmar with the cart id and summary version", async () => {
+    await run("update_cart", cartInput("pickup"));
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    const cart = await openCart();
+    expect(cart.summary_version).toBe(cart.version);
+    expect((await summary()).interactive?.buttons).toEqual([
+      { id: confirmButtonId(cart.id, cart.version), title: "Confirmar" },
+      { id: "mt:edit", title: "Alterar" },
+      { id: "mt:attendant", title: "Atendente" },
+    ]);
+  });
+  test("a long summary goes out as text", async () => {
+    const line = { menu_item_id: a.menuItemId, size_id: a.menuItemSizeId, quantity: 1, notes: "x".repeat(140) };
+    await run("update_cart", { ...cartInput("pickup"), items: Array.from({ length: 8 }, () => line) });
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    expect((await summary()).interactive).toBeNull();
+  });
+  test("an old Confirmar does not confirm a new summary; the current one does", async () => {
+    await run("update_cart", cartInput("pickup"));
+    await run("send_order_summary", {});
+    const old = await openCart();
+    const more = cartInput("pickup");
+    more.items[0]!.quantity = 3;
+    await run("update_cart", more);
+    await run("send_order_summary", {});
+    await inbound("Confirmar", later, confirmButtonId(old.id, old.version));
+    expect(await run("place_order", {})).toMatchObject({ ok: false, errorCode: "not_confirmed" });
+    const now = await openCart();
+    await inbound("Confirmar", later, confirmButtonId(now.id, now.version));
+    expect((await run("place_order", {})).ok).toBe(true);
   });
 });

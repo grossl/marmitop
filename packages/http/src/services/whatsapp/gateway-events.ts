@@ -86,6 +86,7 @@ export async function applyGatewayMessage(
   const ingest = await ingestInboundMessage(tx, restaurantId, {
     phone: message.contactAddress,
     body: message.body,
+    replyId: message.replyId,
     externalId: message.externalId,
     receivedAt: message.createdAt,
   });
@@ -102,6 +103,7 @@ export async function applyGatewayMessage(
     conversationCreated: ingest.conversationCreated,
     messageId: ingest.messageId,
     body: message.body,
+    replyId: message.replyId,
   });
   // message.received (FR-146) was emitted by ingestInboundMessage, in this transaction.
   return { action: "ingested", messageId: ingest.messageId, conversationId: ingest.conversationId, automatic };

@@ -329,6 +329,7 @@ describe("auto-confirm menu orders (FR-240)", () => {
           direction: "in",
           body: prepared.whatsappText,
           contentType: "text",
+          replyId: null,
           status: "delivered",
           contactAddress: nextPhone(),
           createdAt: new Date(),

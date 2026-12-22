@@ -1,12 +1,16 @@
-// covers FR-181, FR-189, FR-190, FR-196, FR-214
+// covers FR-269, FR-181, FR-189, FR-190, FR-196, FR-214
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import type { Db } from "@mt/db";
+import { confirmButtonId } from "@mt/core";
+import { type Db, withRestaurantContext } from "@mt/db";
 import { createTestDb, type RestaurantFixture, seedRestaurant, truncateQueues } from "@mt/db/test-harness";
 
+import { toDbContext } from "../../context";
 import type { ServiceDeps } from "../../deps";
 import { createTestServiceDeps, userCtx } from "../../testing";
 import { listConversations, sendMessage, simulateInboundMessage } from "../messaging";
+import { systemCtx } from "../whatsapp/connection";
 import { setConversationAiMode } from "./conversation-mode";
+import { enqueueAiTurn } from "./trigger";
 
 let db: Db;
 let deps: ServiceDeps;
@@ -41,6 +45,30 @@ beforeEach(async () => {
 afterAll(async () => db.end());
 
 describe("enqueueAiTurn through the inbound path", () => {
+  test("a Confirmar tap waits 0 seconds; any other message waits 3 (FR-269, ADR-040)", async () => {
+    const delay = async (replyId: string | null) => {
+      await truncateQueues(db);
+      await withRestaurantContext(
+        db,
+        toDbContext(systemCtx(a.restaurantId)),
+        (tx) =>
+          enqueueAiTurn(tx, deps, a.restaurantId, {
+            conversationId: a.conversationId,
+            triggerMessageId: a.messageId,
+            closedSent: false,
+            replyId,
+          }),
+        deps.contextOptions,
+      );
+      const [q] = await db<{ s: number }[]>`
+        select round(extract(epoch from (vt - enqueued_at)))::int as s from pgmq.q_mt_ai_turns`;
+      return q?.s;
+    };
+    expect(await delay(confirmButtonId(crypto.randomUUID(), 1))).toBe(0);
+    expect(await delay("mt:pickup")).toBe(3);
+    expect(await delay(null)).toBe(3);
+  });
+
   test("one job with the trigger message", async () => {
     const r = await simulateInboundMessage(deps, admin(), { phone: "+5511911112222", body: "oi" });
     const jobs = await aiJobs();

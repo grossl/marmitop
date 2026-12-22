@@ -2,7 +2,7 @@
 // migration 0015). Every method is its own transaction under the restaurant's
 // `system` context, so the claim commits before the HTTP call (ADR-017 #4).
 
-import type { MessageStatus } from "@mt/core";
+import type { MessageButtons, MessageStatus } from "@mt/core";
 import { type Tx, withRestaurantContext } from "@mt/db";
 import { loadWhatsAppConnection, recordUsage, type ServiceDeps, systemCtx, toDbContext } from "@mt/http";
 
@@ -16,6 +16,7 @@ interface MessageRow {
   body: string;
   template_name: string | null;
   template_language: string | null;
+  interactive: MessageButtons | null;
   phone: string;
 }
 
@@ -30,7 +31,7 @@ export class DbOutboundStore implements OutboundStore {
     return this.tx(restaurantId, async (tx) => {
       const [m] = await tx<MessageRow[]>`
         select m.direction, m.status, m.external_id, m.send_claimed_at, m.body, m.template_name, m.template_language,
-               cu.phone
+               m.interactive, cu.phone
         from public.messages m
         join public.conversations c on c.restaurant_id = m.restaurant_id and c.id = m.conversation_id
         join public.customers cu on cu.restaurant_id = c.restaurant_id and cu.id = c.customer_id
@@ -56,6 +57,7 @@ export class DbOutboundStore implements OutboundStore {
           body: m.body,
           template:
             m.template_name && m.template_language ? { name: m.template_name, language: m.template_language } : null,
+          interactive: m.interactive,
         },
         connection: { baseUrl: conn.baseUrl, apiKey: conn.apiKey, phoneNumberId: conn.phoneNumberId },
       };

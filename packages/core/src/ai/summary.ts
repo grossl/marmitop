@@ -1,14 +1,29 @@
 // The order summary the customer confirms (FR-186). Server-rendered: the model never writes it.
 
+import type { PaymentMethod } from "../fiscal";
 import { formatBRL } from "../money";
 import type { Fulfillment } from "../order-status";
 import type { OrderTotal } from "../order-total";
+import { PAYMENT_LABELS } from "../payment-labels";
 import type { CartAddress } from "./cart";
+
+export interface SummaryPayment {
+  readonly method: PaymentMethod;
+  /** For `dinheiro`: the note the customer pays with, or null for no change. */
+  readonly changeForCents: number | null;
+}
 
 export interface SummaryInput {
   readonly total: OrderTotal;
   readonly fulfillment: Fulfillment;
   readonly address: CartAddress;
+  readonly payment: SummaryPayment | null;
+}
+
+function paymentLine(p: SummaryPayment): string {
+  const label = `Pagamento: ${PAYMENT_LABELS[p.method]}`;
+  if (p.method !== "dinheiro") return label;
+  return `${label} (${p.changeForCents === null ? "sem troco" : `troco para ${formatBRL(p.changeForCents)}`})`;
 }
 
 export function formatAddressLine(a: CartAddress): string {
@@ -30,6 +45,7 @@ export function renderOrderSummary(input: SummaryInput): string {
   lines.push(
     input.fulfillment === "delivery" ? `Entrega: ${formatAddressLine(input.address)}` : "Retirada no restaurante",
   );
+  if (input.payment !== null) lines.push(paymentLine(input.payment));
   lines.push("", "Posso confirmar o pedido?");
   return lines.join("\n");
 }

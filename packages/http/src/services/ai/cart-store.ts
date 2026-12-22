@@ -2,7 +2,7 @@
 // quantities only, never prices (ADR-006).
 
 import { AI_CART_ABANDON_MS, AI_SUMMARY_TTL_MS, type CartState, emptyCart } from "@mt/core";
-import type { Tx } from "@mt/db";
+import type { PaymentMethod, Tx } from "@mt/db";
 
 export interface StoredCart {
   readonly id: string | null;
@@ -24,6 +24,9 @@ interface Row {
   numero: string | null;
   complemento: string | null;
   bairro: string | null;
+  payment_method: PaymentMethod | null;
+  change_answered: boolean;
+  change_for_cents: number | null;
   version: number;
   summary_message_id: string | null;
   summary_version: number | null;
@@ -49,6 +52,9 @@ const toStored = (r: Row): StoredCart => ({
     fulfillment: r.fulfillment,
     address: { logradouro: r.logradouro, numero: r.numero, bairro: r.bairro, complemento: r.complemento },
     customerName: r.customer_name,
+    paymentMethod: r.payment_method,
+    changeAnswered: r.change_answered,
+    changeForCents: r.change_for_cents,
     version: r.version,
   },
 });
@@ -76,7 +82,7 @@ const ABANDON_AFTER_SECONDS = AI_CART_ABANDON_MS / 1000;
 export async function loadCart(tx: Tx, restaurantId: string, conversationId: string): Promise<StoredCart> {
   const [r] = await tx<(Row & { expired: boolean })[]>`
     select id, status, items, fulfillment, customer_name, logradouro, numero, complemento, bairro,
-      version, summary_message_id, summary_version, summary_sent_at, order_id, updated_at,
+      payment_method, change_answered, change_for_cents, version, summary_message_id, summary_version, summary_sent_at, order_id, updated_at,
       (status = 'open' and updated_at < now() - make_interval(secs => ${ABANDON_AFTER_SECONDS}::double precision)) as expired
     from public.ai_carts
     where restaurant_id = ${restaurantId} and conversation_id = ${conversationId}
@@ -108,10 +114,10 @@ export async function saveCart(
   if (cart.id === null || cart.status !== "open") {
     const [row] = await tx<{ id: string }[]>`
       insert into public.ai_carts (restaurant_id, conversation_id, items, fulfillment, customer_name,
-        logradouro, numero, complemento, bairro, version)
+        logradouro, numero, complemento, bairro, payment_method, change_answered, change_for_cents, version)
       values (${restaurantId}, ${conversationId}, ${items}::text::jsonb, ${state.fulfillment}, ${state.customerName},
         ${state.address.logradouro}, ${state.address.numero}, ${state.address.complemento}, ${state.address.bairro},
-        ${state.version})
+        ${state.paymentMethod}, ${state.changeAnswered}, ${state.changeForCents}, ${state.version})
       returning id
     `;
     if (row === undefined) throw new Error("ai_carts insert returned no row");
@@ -121,7 +127,9 @@ export async function saveCart(
     update public.ai_carts set items = ${items}::text::jsonb, fulfillment = ${state.fulfillment},
       customer_name = ${state.customerName},
       logradouro = ${state.address.logradouro}, numero = ${state.address.numero},
-      complemento = ${state.address.complemento}, bairro = ${state.address.bairro}, version = ${state.version}
+      complemento = ${state.address.complemento}, bairro = ${state.address.bairro},
+      payment_method = ${state.paymentMethod}, change_answered = ${state.changeAnswered},
+      change_for_cents = ${state.changeForCents}, version = ${state.version}
     where id = ${cart.id} and restaurant_id = ${restaurantId}
   `;
   return cart.id;

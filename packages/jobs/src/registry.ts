@@ -32,7 +32,7 @@ export function buildRegistry(deps: ServiceDeps, log: Logger, model: AssistantMo
   const reconcileStore = new DbReconcileStore(deps);
   const invoiceDeps = { store: new DbInvoiceJobStore(deps), gatewayFor: deps.gateways.invoices.bind(deps.gateways) };
   const registry = new HandlerRegistry()
-    .register(createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor }))
+    .register(createOutboundMessageHandler({ store: new DbOutboundStore(deps), gatewayFor, log }))
     .register(createWhatsAppReconcileHandler({ store: reconcileStore, gatewayFor, clock: deps.clock, log }))
     // P6: mt_invoice_jobs issue | poll | cancel (ADR-003)
     .register(createInvoiceIssueHandler(invoiceDeps))
@@ -50,6 +50,6 @@ export function buildRegistry(deps: ServiceDeps, log: Logger, model: AssistantMo
       }),
     );
   // P10: mt_ai_turns, the AI order assistant (ADR-025)
-  if (model !== null) registry.register(createAiTurnHandler({ serviceDeps: deps, model }));
+  if (model !== null) registry.register(createAiTurnHandler({ serviceDeps: deps, model, log }));
   return registry;
 }

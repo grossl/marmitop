@@ -3,6 +3,7 @@
 // line turns the draft into an order. Prices are the database prices (ADR-006).
 
 import { formatBRL } from "./money";
+import { PAYMENT_LABELS } from "./payment-labels";
 
 export type MenuOrderPaymentMethod = "pix" | "dinheiro" | "cartao_credito" | "cartao_debito";
 
@@ -32,13 +33,6 @@ export interface MenuOrderMessageInput {
   readonly changeForCents: number | null;
   readonly notes: string | null;
 }
-
-const PAYMENT_LABELS: Record<MenuOrderPaymentMethod, string> = {
-  pix: "Pix",
-  dinheiro: "Dinheiro",
-  cartao_credito: "Cartão de crédito",
-  cartao_debito: "Cartão de débito",
-};
 
 function addressLines(input: MenuOrderMessageInput): string[] {
   const street = [input.logradouro, input.numero].filter(Boolean).join(", ");

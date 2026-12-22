@@ -15,6 +15,7 @@ import type {
   UatisWebhookDelivery,
   ListMessagesInput,
   ListMessagesResult,
+  SendInteractiveInput,
   SendResult,
   SendTemplateInput,
   SendTextInput,
@@ -34,6 +35,8 @@ export interface ScriptedSend {
 export type RecordedCall =
   | { readonly method: "sendText"; readonly input: SendTextInput }
   | { readonly method: "sendTemplate"; readonly input: SendTemplateInput }
+  | { readonly method: "sendInteractive"; readonly input: SendInteractiveInput }
+  | { readonly method: "showTyping"; readonly externalId: string }
   | { readonly method: "listMessages"; readonly input: ListMessagesInput }
   | { readonly method: "listApprovedTemplates" }
   | { readonly method: "testConnection" }
@@ -67,6 +70,11 @@ export class FakeGateway implements WhatsAppGateway {
   readonly calls: RecordedCall[] = [];
   readonly sentTexts: SendTextInput[] = [];
   readonly sentTemplates: SendTemplateInput[] = [];
+  readonly sentInteractives: SendInteractiveInput[] = [];
+  /** External ids that got a typing indicator (FR-271). */
+  readonly typing: string[] = [];
+  typingError: Error | null = null;
+  typingDelayMs = 0;
   templates: ApprovedTemplate[] = [];
   organization: UatisOrganization = { id: "00000000-0000-4000-8000-0000000000aa", name: "Fake organization" };
   readonly webhooks = new Map<string, FakeWebhook>();
@@ -108,6 +116,7 @@ export class FakeGateway implements WhatsAppGateway {
       direction: "in",
       body: input.body,
       contentType: "text",
+      replyId: null,
       status: "delivered",
       contactAddress: address,
       createdAt: input.at ?? this.clock.now(),
@@ -150,6 +159,7 @@ export class FakeGateway implements WhatsAppGateway {
       direction: "out",
       body,
       contentType,
+      replyId: null,
       status: result.status,
       contactAddress: to,
       createdAt: this.clock.now(),
@@ -166,6 +176,18 @@ export class FakeGateway implements WhatsAppGateway {
   async sendTemplate(input: SendTemplateInput): Promise<SendResult> {
     this.calls.push({ method: "sendTemplate", input });
     return this.send(input.to, `[template:${input.templateName}]`, () => this.sentTemplates.push(input), "text");
+  }
+
+  async sendInteractive(input: SendInteractiveInput): Promise<SendResult> {
+    this.calls.push({ method: "sendInteractive", input });
+    return this.send(input.to, input.body, () => this.sentInteractives.push(input), "text");
+  }
+
+  async showTyping(externalId: string): Promise<void> {
+    this.calls.push({ method: "showTyping", externalId });
+    if (this.typingDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.typingDelayMs));
+    if (this.typingError) throw this.typingError;
+    this.typing.push(externalId);
   }
 
   async listMessages(input: ListMessagesInput = {}): Promise<ListMessagesResult> {

@@ -53,6 +53,8 @@ export interface ServiceDeps {
   readonly publicUrl: string | undefined;
   /** "Conectar com Uatis" (ADR-046). Undefined when the four `UATIS_*` variables are not set. */
   readonly uatisConnect?: UatisConnectClient | undefined;
+  /** `MT_DASHBOARD_URL` (FR-267). Undefined: the assistant sends no menu link. */
+  readonly dashboardUrl?: string | undefined;
 }
 
 export type ServiceDepsOverrides = Partial<Omit<ServiceDeps, "env" | "contextOptions" | "allowPrivateHosts">>;
@@ -92,6 +94,7 @@ export function createServiceDeps(config: ServerConfig, overrides: ServiceDepsOv
     env: config.env,
     allowPrivateHosts: config.allowPrivateHosts,
     publicUrl: "publicUrl" in overrides ? overrides.publicUrl : config.publicUrl,
+    dashboardUrl: "dashboardUrl" in overrides ? overrides.dashboardUrl : config.dashboardUrl,
     uatisConnect:
       "uatisConnect" in overrides
         ? overrides.uatisConnect

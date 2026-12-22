@@ -1,6 +1,6 @@
-// covers FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
+// covers FR-265, FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
 import { beforeEach, describe, expect, test } from "bun:test";
-import { FakeGateway, GatewayError } from "@mt/core";
+import { buttonSet, FakeGateway, GatewayError } from "@mt/core";
 import { QUEUES } from "@mt/db";
 
 import type { JobContext } from "../framework/types";
@@ -13,7 +13,7 @@ const conn = { baseUrl: "http://uatis.local", apiKey: "obk_test_x", phoneNumberI
 class MemoryOutboundStore implements OutboundStore {
   claimResult: ClaimResult = {
     kind: "claimed",
-    message: { to: "+5511999990000", body: "Olá!", template: null },
+    message: { to: "+5511999990000", body: "Olá!", template: null, interactive: null },
     connection: conn,
   };
   claims = 0;
@@ -37,7 +37,7 @@ class MemoryOutboundStore implements OutboundStore {
     this.released++;
     this.claimResult = {
       kind: "claimed",
-      message: { to: "+5511999990000", body: "Olá!", template: null },
+      message: { to: "+5511999990000", body: "Olá!", template: null, interactive: null },
       connection: conn,
     };
   }
@@ -62,6 +62,63 @@ beforeEach(() => {
 const handler = () => createOutboundMessageHandler({ store, gatewayFor: () => gateway });
 
 describe("mt_outbound_messages handler", () => {
+  const withButtons = (): void => {
+    store.claimResult = {
+      kind: "claimed",
+      message: {
+        to: "+5511999990000",
+        body: "Retirada ou Entrega?",
+        template: null,
+        interactive: buttonSet("fulfillment"),
+      },
+      connection: conn,
+    };
+  };
+
+  test("a message with buttons goes out as interactive (FR-265)", async () => {
+    withButtons();
+    expect(await handler().run(ctx())).toEqual({ kind: "ok" });
+    expect(gateway.sentInteractives).toEqual([
+      {
+        to: "+5511999990000",
+        fromAddress: "pn-1",
+        body: "Retirada ou Entrega?",
+        buttons: buttonSet("fulfillment"),
+      },
+    ]);
+    expect(gateway.sentTexts).toHaveLength(0);
+  });
+
+  test("422 validation_failed: the text goes out once, with a warning that has no customer text", async () => {
+    withButtons();
+    gateway.failNextSend(GatewayError.http(422, "validation_failed"));
+    const warnings: unknown[] = [];
+    const log = { info() {}, error() {}, warn: (...args: unknown[]) => void warnings.push(args) };
+    const out = await createOutboundMessageHandler({ store, gatewayFor: () => gateway, log }).run(ctx());
+    expect(out).toEqual({ kind: "ok" });
+    expect(gateway.sentTexts).toEqual([{ to: "+5511999990000", fromAddress: "pn-1", body: "Retirada ou Entrega?" }]);
+    expect(store.sent).toHaveLength(1);
+    expect(warnings).toEqual([["whatsapp.buttons_refused", { message_id: M }]]);
+  });
+
+  test.each([
+    ["timeout", GatewayError.timeout(), "ambiguous"],
+    ["5xx", GatewayError.http(502), "ambiguous"],
+    ["window", GatewayError.http(422, "outside_service_window"), "outside_service_window"],
+  ] as const)("%s after sendInteractive sends no text", async (_name, error, code) => {
+    withButtons();
+    gateway.failNextSend(error);
+    expect(await handler().run(ctx())).toMatchObject({ kind: "fail", errorCode: code });
+    expect(gateway.sentTexts).toHaveLength(0);
+  });
+
+  test("a timeout in the fallback is ambiguous", async () => {
+    withButtons();
+    gateway.failNextSend(GatewayError.http(422, "validation_failed"));
+    gateway.failNextSend(GatewayError.timeout());
+    expect(await handler().run(ctx())).toMatchObject({ kind: "fail", errorCode: "ambiguous" });
+  });
+
   test("sends a pending text, stores the external id, and sets sent (FR-101)", async () => {
     const out = await handler().run(ctx());
     expect(out).toEqual({ kind: "ok" });
@@ -72,7 +129,12 @@ describe("mt_outbound_messages handler", () => {
   test("a message with a template goes out as that template (ADR-014)", async () => {
     store.claimResult = {
       kind: "claimed",
-      message: { to: "+5511999990000", body: "Pedido recebido", template: { name: "pedido", language: "pt_BR" } },
+      message: {
+        to: "+5511999990000",
+        body: "Pedido recebido",
+        template: { name: "pedido", language: "pt_BR" },
+        interactive: null,
+      },
       connection: conn,
     };
     await handler().run(ctx());

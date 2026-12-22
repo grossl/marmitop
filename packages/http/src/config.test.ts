@@ -1,4 +1,4 @@
-// covers NFR-011, FR-172, ADR-012, ADR-017 (gateway choice from deployment config only), ADR-041
+// covers FR-267, NFR-011, FR-172, ADR-012, ADR-017 (gateway choice from deployment config only), ADR-041
 import { describe, expect, test } from "bun:test";
 
 import { readServerConfig } from "./config";
@@ -100,7 +100,7 @@ describe("readServerConfig", () => {
     expect(dev.ok && dev.config.uatisFake && dev.config.webnfFake).toBe(true);
   });
 
-  // covers FR-172 (ADR-021)
+  // covers FR-267, FR-172 (ADR-021)
   test("reads MT_PUBLIC_URL as given, trimmed", () => {
     const base = { DATABASE_URL: "postgres://x", MT_KEK: KEK, MT_ENV: "development" };
     const a = readServerConfig({ ...base, MT_PUBLIC_URL: " https://api.example.com " });
@@ -134,6 +134,24 @@ describe("readServerConfig", () => {
     for (const env of ["development", "test"]) {
       expect(readServerConfig({ ...base, MT_ENV: env }).ok).toBe(true);
       expect(readServerConfig({ ...base, MT_ENV: env, MT_PUBLIC_URL: "http://localhost:3101" }).ok).toBe(true);
+    }
+  });
+
+  test("MT_DASHBOARD_URL is an optional https origin (FR-267)", () => {
+    const base = { DATABASE_URL: "postgres://x", MT_KEK: KEK, MT_PUBLIC_URL: PUBLIC };
+    const read = (value?: string) => readServerConfig({ ...base, MT_DASHBOARD_URL: value });
+    const unset = read();
+    expect(unset.ok && unset.config.dashboardUrl).toBeUndefined();
+    const good = read(" https://app.example.com/ ");
+    expect(good.ok && good.config.dashboardUrl).toBe("https://app.example.com");
+    for (const bad of [
+      "app.example.com",
+      "http://app.example.com",
+      "https://app.example.com/x",
+      "https://u:p@app.example.com",
+    ]) {
+      const r = read(bad);
+      expect(r.ok ? [] : r.missing).toEqual(["MT_DASHBOARD_URL"]);
     }
   });
 });

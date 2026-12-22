@@ -5,7 +5,8 @@
 // through `safeFetch` (SSRF guard, 10 s timeout, no redirects).
 //
 // Routes (backend-uatis docs/06.api-spec.md, packages/http/src/routes):
-//   POST /v1/messages             send text or template, 201 { id, status: { state } }
+//   POST /v1/messages             send text, template, or interactive, 201 { id, status: { state } }
+//   POST /v1/messages/{id}/typing  204, shows "digitando…" and marks the message as read
 //   GET  /v1/messages             { data, next_cursor }, newest first
 //   GET  /v1/templates/approved   { data: [{ name, language, ... }], next_cursor }
 //   GET  /v1/organizations/current            { id, name, slug, role, created_at }       (ADR-021)
@@ -22,6 +23,7 @@
 
 import {
   type ApprovedTemplate,
+  buildUatisSendInteractiveBody,
   buildUatisSendTemplateBody,
   buildUatisSendTextBody,
   type ConnectionCheck,
@@ -32,6 +34,7 @@ import {
   type ListMessagesInput,
   type ListMessagesResult,
   parseUatisSendResponse,
+  type SendInteractiveInput,
   type SendResult,
   type SendTemplateInput,
   type SendTextInput,
@@ -167,6 +170,14 @@ export class UatisGateway implements WhatsAppGateway {
 
   sendTemplate(input: SendTemplateInput): Promise<SendResult> {
     return this.send(buildUatisSendTemplateBody(input));
+  }
+
+  sendInteractive(input: SendInteractiveInput): Promise<SendResult> {
+    return this.send(buildUatisSendInteractiveBody(input));
+  }
+
+  async showTyping(externalId: string): Promise<void> {
+    await this.call("POST", `/v1/messages/${encodeURIComponent(externalId)}/typing`);
   }
 
   async listMessages(input: ListMessagesInput = {}): Promise<ListMessagesResult> {
