@@ -68,8 +68,27 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
           additionalProperties: false,
         },
         customer_name: nullableString("The customer's name when they say it, or null. At most 120 characters."),
+        payment_method: {
+          anyOf: [{ type: "string", enum: ["pix", "dinheiro", "cartao_credito", "cartao_debito"] }, { type: "null" }],
+          description:
+            "How the customer will pay, or null to keep the current value. For 'cartão' with no type, ask 'Crédito ou débito?' first.",
+        },
+        change: {
+          type: ["object", "null"],
+          description: "Only for dinheiro: the answer about change (troco), or null to keep the current value.",
+          properties: {
+            needed: { type: "boolean", description: "False when the customer needs no change." },
+            amount_brl: {
+              type: ["number", "null"],
+              description:
+                "The note the customer pays with, in reais: 100 for 'troco para 100'. It is not the amount to give back. Null when needed is false.",
+            },
+          },
+          required: ["needed", "amount_brl"],
+          additionalProperties: false,
+        },
       },
-      required: ["items", "fulfillment", "address", "customer_name"],
+      required: ["items", "fulfillment", "address", "customer_name", "payment_method", "change"],
       additionalProperties: false,
     },
   },

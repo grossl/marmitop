@@ -108,7 +108,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: [item], fulfillment: null, address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: [item],
+              fulfillment: null,
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { text: "Anotei! Retirada ou entrega?" },
@@ -119,7 +129,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: null, fulfillment: "pickup", address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: null,
+              fulfillment: "pickup",
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { tools: [{ name: "send_order_summary", input: {} }] },
@@ -133,7 +153,7 @@ describe("runAiTurn", () => {
 
     const [o] = await db<{ source: string; ai_run_id: string; payment_method: string | null }[]>`
       select source, ai_run_id, payment_method from public.orders where restaurant_id = ${a.restaurantId} and ai_run_id = ${out.runId}`;
-    expect(o).toEqual({ source: "whatsapp", ai_run_id: out.runId, payment_method: null });
+    expect(o).toEqual({ source: "whatsapp", ai_run_id: out.runId, payment_method: "pix" });
   });
 
   test("a turn that sent the summary sends no second text (FR-210)", async () => {
@@ -143,7 +163,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: [item], fulfillment: "pickup", address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: [item],
+              fulfillment: "pickup",
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { tools: [{ name: "send_order_summary", input: {} }] },
@@ -165,7 +195,17 @@ describe("runAiTurn", () => {
     model.push(
       {
         tools: [
-          { name: "update_cart", input: { items: [item], fulfillment: "pickup", address: null, customer_name: null } },
+          {
+            name: "update_cart",
+            input: {
+              items: [item],
+              fulfillment: "pickup",
+              address: null,
+              customer_name: null,
+              payment_method: "pix",
+              change: null,
+            },
+          },
         ],
       },
       { tools: [{ name: "send_order_summary", input: {} }] },

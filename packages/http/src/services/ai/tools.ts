@@ -8,7 +8,10 @@ import {
   applyCartPatch,
   type CartAddress,
   type CartState,
+  type CartChange,
+  checkCartChange,
   checkPlaceOrder,
+  dropShortChange,
   formatBRL,
   missingCartFields,
   quoteCart,
@@ -45,11 +48,18 @@ export interface AiToolResult {
 type Parsed<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly result: AiToolResult };
 
 const ok = (value: unknown): AiToolResult => ({ ok: true, content: JSON.stringify(value), errorCode: null });
-const fail = (code: string, message: string): AiToolResult => ({
+const fail = (code: string, message: string, extra: Readonly<Record<string, unknown>> = {}): AiToolResult => ({
   ok: false,
-  content: JSON.stringify({ error: code, message }),
+  content: JSON.stringify({ error: code, message, ...extra }),
   errorCode: code,
 });
+const incomplete = (cart: CartState): AiToolResult =>
+  fail("cart_incomplete", "Fill every missing field first.", { missing: missingCartFields(cart) });
+
+const CHANGE_ERRORS = {
+  change_not_cash: "Change is only for dinheiro. Nothing was recorded.",
+  change_amount_required: "Ask 'Para quanto?'. Nothing was recorded.",
+} as const;
 
 const MAX_ISSUES = 3;
 
@@ -108,8 +118,17 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   if (input.fulfillment === "pickup" && !settings.allowPickup) return fail("pickup_disabled", "Pickup is turned off.");
 
   const cart = await loadCart(tx, scope.restaurantId, scope.conversationId);
-  // A cart placed in the last 30 minutes keeps its fulfillment and address; its items start over.
-  const base = cart.status === "open" ? cart.state : { ...cart.state, lines: [], version: 1 };
+  // A cart placed in the last 30 minutes keeps its fulfillment and address. Its items and payment start over.
+  const base: CartState =
+    cart.status === "open"
+      ? cart.state
+      : { ...cart.state, lines: [], paymentMethod: null, changeAnswered: false, changeForCents: null, version: 1 };
+  const change: CartChange | null = input.change && {
+    needed: input.change.needed,
+    amountCents: input.change.amount_brl === null ? null : Math.round(input.change.amount_brl * 100),
+  };
+  const changeError = checkCartChange(input.payment_method ?? base.paymentMethod, change);
+  if (changeError !== null) return fail(changeError, CHANGE_ERRORS[changeError]);
   const patched = applyCartPatch(base, {
     lines:
       input.items?.map((i) => ({
@@ -121,16 +140,23 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     fulfillment: input.fulfillment,
     address: input.address,
     customerName: input.customer_name,
+    paymentMethod: input.payment_method,
+    change,
   });
-  const next = await withSavedAddress(tx, scope, patched);
+  const addressed = await withSavedAddress(tx, scope, patched);
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   let total: ReturnType<typeof quoteCart>;
   try {
-    total = quoteCart({ cart: next, menu, deliveryFeeCents: settings.deliveryFeeCents, weekday });
+    total = quoteCart({ cart: addressed, menu, deliveryFeeCents: settings.deliveryFeeCents, weekday });
   } catch (e) {
     if (e instanceof AppError) return fail(codeOf(e), "An item is not on today's menu or needs a valid size.");
     throw e;
   }
+  if (change?.needed && change.amountCents !== null && change.amountCents < total.totalCents) {
+    const text = formatBRL(total.totalCents);
+    return fail("change_too_low", `The amount must cover the total, ${text}. Nothing was recorded.`, { total: text });
+  }
+  const next = dropShortChange(addressed, total.totalCents);
   await saveCart(tx, scope.restaurantId, scope.conversationId, cart, next);
   // FR-216: an empty saved name (it equals the phone) takes the name at once; a saved name stays.
   if (input.customer_name !== null && input.customer_name.trim() !== "") {
@@ -149,6 +175,8 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     })),
     fulfillment: next.fulfillment,
     address: next.address,
+    payment_method: next.paymentMethod,
+    change_for: next.changeForCents === null ? null : formatBRL(next.changeForCents),
     subtotal: formatBRL(total.subtotalCents),
     delivery_fee: delivery ? formatBRL(settings.deliveryFeeCents) : null,
     total: formatBRL(delivery ? total.subtotalCents + settings.deliveryFeeCents : total.subtotalCents),
@@ -172,10 +200,15 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
   if (!parsed.ok) return parsed.result;
   const now = deps.clock.now();
   const cart = await loadCart(tx, scope.restaurantId, scope.conversationId);
-  const fulfillment = cart.state.fulfillment;
-  if (cart.id === null || cart.status !== "open" || missingCartFields(cart.state).length > 0 || fulfillment === null) {
-    return fail("cart_incomplete", "Fill every missing field first.");
-  }
+  const { fulfillment, paymentMethod } = cart.state;
+  if (
+    cart.id === null ||
+    cart.status !== "open" ||
+    missingCartFields(cart.state).length > 0 ||
+    fulfillment === null ||
+    paymentMethod === null
+  )
+    return incomplete(cart.state);
   const settings = await loadOrderSettings(tx, scope.restaurantId);
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   let total: ReturnType<typeof quoteCart>;
@@ -185,7 +218,17 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
     if (e instanceof AppError) return fail(codeOf(e), "An item is no longer on today's menu.");
     throw e;
   }
-  const body = renderOrderSummary({ total, fulfillment, address: cart.state.address, payment: null });
+  const current = dropShortChange(cart.state, total.totalCents);
+  if (current !== cart.state) {
+    await saveCart(tx, scope.restaurantId, scope.conversationId, cart, current);
+    return incomplete(current);
+  }
+  const body = renderOrderSummary({
+    total,
+    fulfillment,
+    address: cart.state.address,
+    payment: { method: paymentMethod, changeForCents: cart.state.changeForCents },
+  });
   const messageId = await storeAiMessage(tx, scope.restaurantId, {
     conversationId: scope.conversationId,
     body,
@@ -251,6 +294,22 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     );
   }
 
+  // FR-273, FR-274: this also covers a cart whose summary went out before the payment rules.
+  if (missingCartFields(cart.state).length > 0) return incomplete(cart.state);
+  const orderSettings = await loadOrderSettings(tx, scope.restaurantId);
+  const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
+  try {
+    const quote = quoteCart({ cart: cart.state, menu, deliveryFeeCents: orderSettings.deliveryFeeCents, weekday });
+    const current = dropShortChange(cart.state, quote.totalCents);
+    if (current !== cart.state) {
+      await saveCart(tx, scope.restaurantId, scope.conversationId, cart, current);
+      return incomplete(current);
+    }
+  } catch (e) {
+    if (e instanceof AppError) return fail(codeOf(e), "An item is no longer on today's menu.");
+    throw e;
+  }
+
   const delivery = fulfillment === "delivery";
   const address = cart.state.address;
   // FR-187: fill an empty saved name before the order, so the order_received message that
@@ -282,8 +341,8 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
       cidade: null,
       uf: null,
       codigoMunicipio: null,
-      paymentMethod: null,
-      changeForCents: null,
+      paymentMethod: cart.state.paymentMethod,
+      changeForCents: cart.state.changeForCents,
       notes: null,
       source: "whatsapp",
       conversationId: scope.conversationId,
@@ -313,13 +372,12 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   }
   const status = created.status;
   const notified = await customerNotified(tx, scope.restaurantId, created.id);
-  const settings = await loadOrderSettings(tx, scope.restaurantId);
   return {
     ...ok({
       code: created.code,
       status,
       total: formatBRL(created.totalCents),
-      delivery_estimate_minutes: settings.showDeliveryEstimate ? settings.deliveryEstimateMinutes : null,
+      delivery_estimate_minutes: orderSettings.showDeliveryEstimate ? orderSettings.deliveryEstimateMinutes : null,
       customer_notified: notified,
     }),
     silencesReply: notified,

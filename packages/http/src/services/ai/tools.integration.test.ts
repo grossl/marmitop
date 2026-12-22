@@ -1,4 +1,4 @@
-// covers FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
+// covers FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { FixedClock } from "@mt/core";
 import { type Db, withRestaurantContext } from "@mt/db";
@@ -75,6 +75,8 @@ const cartInput = (
   fulfillment,
   address: address && { logradouro: null, numero: null, bairro: null, complemento: null, ...address },
   customer_name: null,
+  payment_method: "pix" as string | null,
+  change: null as { needed: boolean; amount_brl: number | null } | null,
 });
 
 describe("search_menu", () => {
@@ -160,7 +162,7 @@ describe("summary and place_order", () => {
       select source, payment_method, ai_run_id, logradouro from public.orders where restaurant_id = ${a.restaurantId} and code = ${code}`;
     expect(o).toEqual({
       source: "whatsapp",
-      payment_method: null,
+      payment_method: "pix",
       ai_run_id: scope.runId,
       logradouro: "Rua das Flores",
     });
@@ -463,5 +465,110 @@ describe("tenant isolation: summary, order, handoff", () => {
 describe("unknown tool", () => {
   test("returns unknown_tool", async () => {
     expect(await run("drop_tables", {})).toMatchObject({ ok: false, errorCode: "unknown_tool" });
+  });
+});
+
+describe("payment (FR-273, FR-274)", () => {
+  const pay = (
+    payment_method: string | null,
+    change: { needed: boolean; amount_brl: number | null } | null = null,
+    fulfillment: "pickup" | "delivery" = "pickup",
+  ) => run("update_cart", { ...cartInput(fulfillment), payment_method, change });
+  /** "R$ 44,00" → 4400 */
+  const cents = (brl: unknown) => Number(String(brl).replace(/\D/g, ""));
+  const cartRow = async () =>
+    (
+      await db<
+        { payment_method: string | null; change_answered: boolean; change_for_cents: number | null; version: number }[]
+      >`
+      select payment_method, change_answered, change_for_cents, version from public.ai_carts
+      where conversation_id = ${a.conversationId} and status = 'open'`
+    )[0];
+  async function order() {
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    await inbound("sim", new Date(NOW.getTime() + 1000));
+    const placed = await run("place_order", {});
+    expect(placed.ok).toBe(true);
+    const [o] = await db<{ payment_method: string; change_for_cents: number | null }[]>`
+      select payment_method, change_for_cents from public.orders
+      where restaurant_id = ${a.restaurantId} and code = ${json(placed.content).code as string}`;
+    return o;
+  }
+
+  test("a cart with no method is not complete", async () => {
+    expect(json((await pay(null)).content).missing).toEqual(["payment_method"]);
+    expect(await run("send_order_summary", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+  });
+  test.each(["pix", "cartao_credito", "cartao_debito"])("%s reaches the order", async (method) => {
+    expect(json((await pay(method)).content).missing).toEqual([]);
+    expect(await order()).toEqual({ payment_method: method, change_for_cents: null });
+  });
+  test("cash asks for change; 1000 reais is 100,000 cents", async () => {
+    expect(json((await pay("dinheiro")).content).missing).toEqual(["change"]);
+    const r = json((await pay(null, { needed: true, amount_brl: 1000 })).content);
+    expect(r).toMatchObject({ payment_method: "dinheiro", missing: [] });
+    expect(await cartRow()).toMatchObject({ change_answered: true, change_for_cents: 100_000 });
+    expect(await order()).toEqual({ payment_method: "dinheiro", change_for_cents: 100_000 });
+  });
+  test("cash without change", async () => {
+    expect(json((await pay("dinheiro", { needed: false, amount_brl: null })).content).missing).toEqual([]);
+    expect(await order()).toEqual({ payment_method: "dinheiro", change_for_cents: null });
+  });
+  test("bad change answers are refused and record nothing", async () => {
+    expect(await pay("pix", { needed: true, amount_brl: 100 })).toMatchObject({ errorCode: "change_not_cash" });
+    expect(await pay("dinheiro", { needed: true, amount_brl: null })).toMatchObject({
+      errorCode: "change_amount_required",
+    });
+    const total = json((await pay("dinheiro")).content).total as string;
+    const before = await cartRow();
+    const low = await pay(null, { needed: true, amount_brl: cents(total) / 100 - 0.01 });
+    expect(low).toMatchObject({ ok: false, errorCode: "change_too_low" });
+    expect(low.content).toContain(total);
+    expect(await cartRow()).toEqual(before);
+    expect((await pay(null, { needed: true, amount_brl: cents(total) / 100 })).ok).toBe(true);
+  });
+  test("a higher total clears the change", async () => {
+    const total = cents(json((await pay("dinheiro")).content).total);
+    await pay(null, { needed: true, amount_brl: total / 100 });
+    const more = { ...cartInput("pickup"), payment_method: null };
+    more.items[0]!.quantity = 5;
+    expect(json((await run("update_cart", more)).content).missing).toEqual(["change"]);
+    expect(await cartRow()).toMatchObject({ change_answered: false, change_for_cents: null });
+  });
+  test("a menu price change clears the change in the summary and in place_order", async () => {
+    const [size] = await db<{ price_cents: number }[]>`
+      select price_cents from public.menu_item_sizes where id = ${a.menuItemSizeId}`;
+    const setPrice = (p: number) =>
+      db`update public.menu_item_sizes set price_cents = ${p} where id = ${a.menuItemSizeId}`;
+    try {
+      const total = cents(json((await pay("dinheiro")).content).total);
+      await pay(null, { needed: true, amount_brl: total / 100 });
+      await setPrice(size!.price_cents * 3);
+      expect(await run("send_order_summary", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+      expect(await cartRow()).toMatchObject({ change_answered: false });
+
+      await setPrice(size!.price_cents);
+      await pay(null, { needed: true, amount_brl: total / 100 });
+      expect((await run("send_order_summary", {})).ok).toBe(true);
+      await inbound("sim", new Date(NOW.getTime() + 1000));
+      await setPrice(size!.price_cents * 3);
+      const placed = await run("place_order", {});
+      expect(placed).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+      expect(json(placed.content).missing).toEqual(["change"]);
+    } finally {
+      await setPrice(size!.price_cents);
+    }
+  });
+  test("a summary sent before this release cannot become an order without a method", async () => {
+    await pay("pix");
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    await db`update public.ai_carts set payment_method = null where conversation_id = ${a.conversationId}`;
+    await inbound("sim", new Date(NOW.getTime() + 1000));
+    expect(await run("place_order", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+  });
+  test("a second order asks for the payment again", async () => {
+    await pay("pix");
+    await order();
+    expect(json((await pay(null)).content).missing).toEqual(["payment_method"]);
   });
 });

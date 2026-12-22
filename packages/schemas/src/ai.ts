@@ -5,6 +5,7 @@
 import { z } from "zod";
 
 import { uuidSchema } from "./common";
+import { PAYMENT_METHODS } from "./orders";
 
 export const aiTurnJobSchema = z.object({
   v: z.literal(1),
@@ -66,6 +67,19 @@ export const updateCartInputSchema = z
       .strict()
       .nullable(),
     customer_name: nullableText(120),
+    payment_method: z.enum(PAYMENT_METHODS).nullable(),
+    change: z
+      .object({
+        needed: z.boolean(),
+        amount_brl: z
+          .number()
+          .positive()
+          .max(100_000)
+          .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, "At most two decimal places")
+          .nullable(),
+      })
+      .strict()
+      .nullable(),
   })
   .strict();
 export type UpdateCartInput = z.infer<typeof updateCartInputSchema>;

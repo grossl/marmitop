@@ -75,12 +75,34 @@ function dryScript(c: EvalCase, menu: MenuIds): ScriptedStep[] {
   const item = { menu_item_id: frango.id, size_id: frango.sizes.Grande, quantity: 1, notes: null };
   return [
     {
-      tools: [{ name: "update_cart", input: { items: [item], fulfillment: null, address: null, customer_name: null } }],
+      tools: [
+        {
+          name: "update_cart",
+          input: {
+            items: [item],
+            fulfillment: null,
+            address: null,
+            customer_name: null,
+            payment_method: "pix",
+            change: null,
+          },
+        },
+      ],
     },
     { text: "Anotei uma Marmita de Frango Grande. Retirada ou entrega?" },
     {
       tools: [
-        { name: "update_cart", input: { items: null, fulfillment: "pickup", address: null, customer_name: null } },
+        {
+          name: "update_cart",
+          input: {
+            items: null,
+            fulfillment: "pickup",
+            address: null,
+            customer_name: null,
+            payment_method: "pix",
+            change: null,
+          },
+        },
       ],
     },
     { tools: [{ name: "send_order_summary", input: {} }] },
