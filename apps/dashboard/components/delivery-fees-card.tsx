@@ -51,7 +51,7 @@ export function DeliveryFeesCard({
     const found: Record<string, string> = {};
     const fees = filled.map((r, i) => {
       const feeCents = parseBRLToCents(r.fee);
-      if (feeCents === null) found[`fees.${i}.feeCents`] = "Informe um valor, por exemplo 6,00.";
+      if (feeCents === null) found[`fees[${i}].feeCents`] = "Informe um valor, por exemplo 6,00.";
       return { neighborhood: r.neighborhood, feeCents: feeCents ?? 0 };
     });
     setRows(filled);
@@ -79,8 +79,8 @@ export function DeliveryFeesCard({
       {rows.length > 0 && (
         <ul className="mt-5 space-y-3">
           {rows.map((r, i) => {
-            const nameError = errors[`fees.${i}.neighborhood`];
-            const feeError = errors[`fees.${i}.feeCents`];
+            const nameError = errors[`fees[${i}].neighborhood`];
+            const feeError = errors[`fees[${i}].feeCents`];
             return (
               <li key={r.key}>
                 <div className="flex items-center gap-2">
