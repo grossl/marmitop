@@ -106,6 +106,8 @@ export function renderTurnContext(i: {
   readonly alreadySent?: string | null;
   /** FR-215: no outbound message before the trigger; the reply greets the customer. */
   readonly firstReply?: boolean;
+  /** FR-270: the last message is a Confirmar tap that created no order, and why. */
+  readonly confirmTapFailed?: string | null;
 }): string {
   return `Current state (system, not the customer):\n${JSON.stringify(
     {
@@ -114,6 +116,7 @@ export function renderTurnContext(i: {
       saved_address: i.savedAddress,
       already_sent_after_last_customer_message: i.alreadySent ?? null,
       first_reply: i.firstReply ?? false,
+      confirm_tap_failed: i.confirmTapFailed ?? null,
     },
     null,
     2,
