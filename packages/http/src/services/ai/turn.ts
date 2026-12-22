@@ -33,6 +33,7 @@ import { systemCtx } from "../whatsapp/connection";
 import { loadCart } from "./cart-store";
 import { confirmByTap } from "./confirm-tap";
 import { loadTodayMenu } from "./menu";
+import { loadMenuLink } from "./menu-link";
 import { pauseConversation, storeAiMessage } from "./messages";
 import { AI_INSTRUCTIONS, renderRestaurantBlock, renderTurnContext } from "./prompt";
 import { loadAiQuota } from "./quota";
@@ -160,6 +161,7 @@ async function buildRequest(
       weekdayName: WEEKDAYS[weekday] ?? "",
       hoursToday: today?.enabled ? `${today.opensAt.slice(0, 5)}–${today.closesAt.slice(0, 5)}` : "fechado",
       allowPickup: order.allowPickup,
+      menuLink: (await loadMenuLink(t, deps, job.restaurantId)) !== null,
       deliveryFee: formatBRL(order.deliveryFeeCents),
       deliveryEstimateMinutes: order.showDeliveryEstimate ? order.deliveryEstimateMinutes : null,
       personaName: settings.personaName,
