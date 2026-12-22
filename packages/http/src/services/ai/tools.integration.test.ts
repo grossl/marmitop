@@ -1,4 +1,4 @@
-// covers FR-275, FR-276, FR-277, FR-265, FR-266, FR-267, FR-268, FR-270, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
+// covers FR-281, FR-282, FR-275, FR-276, FR-277, FR-265, FR-266, FR-267, FR-268, FR-270, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { buttonSet, confirmButtonId, FixedClock } from "@mt/core";
 import { type Db, withRestaurantContext } from "@mt/db";
@@ -743,5 +743,60 @@ describe("name and address (ADR-049)", () => {
     const [m] = await db<{ interactive: unknown }[]>`
       select interactive from public.messages where ai_run_id = ${scope.runId}`;
     expect(m!.interactive).toEqual(buttonSet("address"));
+  });
+});
+
+describe("delivery fee by neighborhood (ADR-050)", () => {
+  const setFees = (fees: { neighborhood: string; fee_cents: number }[]) =>
+    db`update public.restaurant_settings set delivery_fees = ${JSON.stringify(fees)}::text::jsonb
+       where restaurant_id = ${a.restaurantId}`;
+  // `await` runs the query: postgres.js starts one only when something waits for it.
+  beforeEach(async () => {
+    await setFees([{ neighborhood: "Jardim América", fee_cents: 1200 }]);
+  });
+  afterAll(async () => {
+    await setFees([]);
+  });
+  const elsewhere = (bairro: string | null) => ({ logradouro: "Rua Nova", numero: "9", bairro });
+  const cents = (brl: unknown) => Number(String(brl).replace(/\D/g, ""));
+
+  test("no fee and no total until the neighborhood is known (FR-282)", async () => {
+    const unknown = json((await run("update_cart", cartInput("delivery", elsewhere(null)))).content);
+    expect(unknown).toMatchObject({ delivery_fee: null, total: null, missing: ["bairro"] });
+    const known = json((await run("update_cart", cartInput("delivery", elsewhere("jardim america")))).content);
+    expect(cents(known.delivery_fee)).toBe(1200);
+    expect(cents(known.total)).toBe(cents(known.subtotal) + 1200);
+  });
+
+  test("another neighborhood takes the fixed fee, and Retirada none", async () => {
+    const other = json((await run("update_cart", cartInput("delivery", elsewhere("Sul")))).content);
+    expect(cents(other.delivery_fee)).toBe(500);
+    const pickup = json((await run("update_cart", cartInput("pickup"))).content);
+    expect(pickup).toMatchObject({ delivery_fee: null, total: pickup.subtotal });
+  });
+
+  test("change is checked against the total with the fee of the neighborhood", async () => {
+    const input = cartInput("delivery", elsewhere("Jardim América"));
+    const quoted = cents(json((await run("update_cart", input)).content).total);
+    const cash = (amount: number) => ({
+      ...input,
+      payment_method: "dinheiro",
+      change: { needed: true, amount_brl: amount / 100 },
+    });
+    expect(await run("update_cart", cash(quoted - 1))).toMatchObject({ ok: false, errorCode: "change_too_low" });
+    expect((await run("update_cart", cash(quoted))).ok).toBe(true);
+  });
+
+  test("the summary and the order have the same fee (FR-281)", async () => {
+    await run("update_cart", cartInput("delivery", elsewhere("JARDIM AMÉRICA")));
+    expect((await run("send_order_summary", {})).ok).toBe(true);
+    const [summary] = await db<{ body: string }[]>`
+      select body from public.messages where ai_run_id = ${scope.runId} order by created_at desc limit 1`;
+    expect(summary?.body.replace(/\s/g, " ")).toContain("Taxa de entrega — R$ 12,00");
+    await inbound("sim", new Date(NOW.getTime() + 1000));
+    const placed = json((await run("place_order", {})).content);
+    const [order] = await db<{ delivery_fee_cents: number }[]>`
+      select delivery_fee_cents from public.orders where restaurant_id = ${a.restaurantId} and code = ${placed.code as string}`;
+    expect(order?.delivery_fee_cents).toBe(1200);
   });
 });

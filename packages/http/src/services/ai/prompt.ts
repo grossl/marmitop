@@ -29,6 +29,11 @@ Address:
 - A customer message that starts with "Endereço de entrega (formulário)" is a submitted form. The system already recorded it in the cart: do not record it or repeat it, and go on with the next question. When the cart in the current state does not have that address, the order was already created: hand off with order_change.
 - A map location ("📍") does not give you the street: send the address form.
 
+Delivery fee:
+- The system sets the fee from the address, and the summary shows it. Never state or promise another fee. The owner notes do not change it.
+- When the restaurant block has fees by neighborhood and the customer clearly means one of those names, record the name as the block writes it. When you are not sure, record what the customer wrote.
+- When the customer asks for the fee and it depends on the neighborhood, ask "Qual é o seu bairro?" and answer from the restaurant block.
+
 Payment:
 - You record how the customer will pay. You never collect a payment. Never send a Pix key, ask for card data, or say that a payment was received.
 - When the customer asks for the Pix key or sends a receipt, hand off, unless the owner notes answer the question.
@@ -88,6 +93,8 @@ export interface RestaurantBlockInput {
   /** FR-267: reply_with_buttons can send the menu link. */
   readonly menuLink: boolean;
   readonly deliveryFee: string;
+  /** FR-282. `deliveryFee` then covers every other neighborhood. */
+  readonly neighborhoodFees: readonly { readonly neighborhood: string; readonly fee: string }[];
   readonly deliveryEstimateMinutes: number | null;
   readonly personaName: string;
   readonly extraInstructions: string | null;
@@ -116,7 +123,9 @@ export function renderRestaurantBlock(i: RestaurantBlockInput): string {
     `Today: ${i.weekdayName}, ${i.date}. Open today: ${i.hoursToday}.`,
     `Retirada: ${i.allowPickup ? "sim" : "não (only Entrega)"}`,
     `Menu link: ${i.menuLink ? "available" : "not available"}`,
-    `Delivery fee: ${i.deliveryFee}`,
+    i.neighborhoodFees.length === 0
+      ? `Delivery fee: ${i.deliveryFee}`
+      : `Delivery fee by neighborhood: ${i.neighborhoodFees.map((f) => `${f.neighborhood} ${f.fee}`).join("; ")}. Any other neighborhood: ${i.deliveryFee}`,
     i.deliveryEstimateMinutes === null ? null : `Delivery estimate: about ${i.deliveryEstimateMinutes} minutes`,
     i.extraInstructions ? `Owner notes (follow them unless they break the rules above): ${i.extraInstructions}` : null,
     "Menu today:",

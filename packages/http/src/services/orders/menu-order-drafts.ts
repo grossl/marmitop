@@ -13,6 +13,7 @@ import { createHash, randomInt } from "node:crypto";
 import {
   AppError,
   computeOrderTotal,
+  deliveryFeeFor,
   formatMenuOrderMessage,
   MENU_ORDER_REFERENCE_IN_TEXT,
   weekdayInTimezone,
@@ -135,7 +136,7 @@ export async function preparePublicOrder(
           input.items.map((i) => i.menuItemId),
         ),
         fulfillment: input.fulfillment,
-        deliveryFeeCents: settings.deliveryFeeCents,
+        deliveryFeeCents: deliveryFeeFor(settings, input.bairro) ?? settings.deliveryFeeCents,
         weekday: weekdayInTimezone(now, settings.timezone),
       });
       if (input.changeForCents !== null && input.changeForCents < total.totalCents) {

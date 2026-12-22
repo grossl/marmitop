@@ -5,7 +5,7 @@
 // that returns the public columns of the available, unarchived items. Not a
 // `defineService`: there is no actor and no role to check.
 
-import { type BusinessHoursRow, isOpenAt } from "@mt/core";
+import { type BusinessHoursRow, isOpenAt, type NeighborhoodFee, toNeighborhoodFees } from "@mt/core";
 import { withoutContext } from "@mt/db";
 
 import type { ServiceDeps } from "../../deps";
@@ -42,6 +42,8 @@ export interface PublicMenuDto {
   readonly timezone: string;
   readonly allowPickup: boolean;
   readonly deliveryFeeCents: number;
+  /** FR-284, ADR-050. */
+  readonly deliveryFees: readonly NeighborhoodFee[];
   /** Open now, by the business hours in the restaurant timezone (FR-234). */
   readonly openNow: boolean;
   readonly items: readonly PublicMenuItemDto[];
@@ -68,6 +70,7 @@ interface RawMenu {
   timezone: string;
   allow_pickup: boolean;
   delivery_fee_cents: number | string;
+  delivery_fees: unknown;
   hours: { weekday: number; enabled: boolean; opens_at: string; closes_at: string }[];
   items: RawItem[];
 }
@@ -86,6 +89,7 @@ export function toPublicMenuDto(raw: RawMenu, now: Date): PublicMenuDto {
     timezone: raw.timezone,
     allowPickup: raw.allow_pickup,
     deliveryFeeCents: Number(raw.delivery_fee_cents),
+    deliveryFees: toNeighborhoodFees(raw.delivery_fees),
     openNow: isOpenAt(hours, raw.timezone, now),
     items: raw.items.map((i) => ({
       id: i.id,
