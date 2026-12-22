@@ -185,7 +185,7 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
     if (e instanceof AppError) return fail(codeOf(e), "An item is no longer on today's menu.");
     throw e;
   }
-  const body = renderOrderSummary({ total, fulfillment, address: cart.state.address });
+  const body = renderOrderSummary({ total, fulfillment, address: cart.state.address, payment: null });
   const messageId = await storeAiMessage(tx, scope.restaurantId, {
     conversationId: scope.conversationId,
     body,
