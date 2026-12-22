@@ -13,25 +13,30 @@
 //                           ─ connection error ─────────────▶ release, retry
 //                           ─ timeout / 5xx / broken socket ▶ failed ambiguous
 //                           ─ 4xx (outside window, …) ──────▶ failed <code>
+//                           ─ 422 on buttons ───────────────▶ the same text without buttons, once (FR-265)
 
 import {
   classifyOutboundSend,
   GatewayError,
+  type MessageButtons,
   nextMessageStatus,
   type MessageStatus,
+  type SendResult,
   type WhatsAppGateway,
 } from "@mt/core";
 import type { GatewayConnection } from "@mt/http";
 import { QUEUES } from "@mt/db";
 import { type OutboundMessageJob, outboundMessageJobSchema } from "@mt/schemas";
 
-import type { JobHandler, JobOutcome } from "../framework/types";
+import type { JobHandler, JobOutcome, Logger } from "../framework/types";
 
 export interface ClaimedMessage {
   /** Customer phone, E.164. */
   readonly to: string;
   readonly body: string;
   readonly template: { readonly name: string; readonly language: string } | null;
+  /** FR-265. Never set together with `template`. */
+  readonly interactive: MessageButtons | null;
 }
 
 export interface SendConnection extends GatewayConnection {
@@ -76,6 +81,17 @@ export function sendErrorMessage(code: string): string {
 export interface OutboundHandlerDeps {
   readonly store: OutboundStore;
   readonly gatewayFor: (conn: GatewayConnection) => WhatsAppGateway;
+  readonly log?: Logger;
+}
+
+/** backend-uatis checked the request and refused it, so nothing was sent. */
+function isRefusedAsInvalid(error: unknown): boolean {
+  return (
+    error instanceof GatewayError &&
+    error.failure.kind === "http" &&
+    error.failure.status === 422 &&
+    error.failure.code === "validation_failed"
+  );
 }
 
 export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHandler<OutboundMessageJob> {
@@ -83,6 +99,29 @@ export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHand
   const fail = async (job: OutboundMessageJob, errorCode: string, httpStatus?: number): Promise<JobOutcome> => {
     await store.markFailed(job.restaurantId, job.messageId, errorCode, sendErrorMessage(errorCode));
     return { kind: "fail", errorCode, ...(httpStatus !== undefined ? { httpStatus } : {}) };
+  };
+
+  const send = async (
+    gateway: WhatsAppGateway,
+    fromAddress: string,
+    message: ClaimedMessage,
+    messageId: string,
+  ): Promise<SendResult> => {
+    const { to, body } = message;
+    if (message.template) {
+      const { name, language } = message.template;
+      return gateway.sendTemplate({ to, fromAddress, templateName: name, language });
+    }
+    if (message.interactive) {
+      try {
+        return await gateway.sendInteractive({ to, fromAddress, body, buttons: message.interactive });
+      } catch (error) {
+        // FR-265: the customer gets the same text without buttons. Any other error keeps the ADR-017 rules.
+        if (!isRefusedAsInvalid(error)) throw error;
+        deps.log?.warn("whatsapp.buttons_refused", { message_id: messageId });
+      }
+    }
+    return gateway.sendText({ to, fromAddress, body });
   };
 
   return {
@@ -101,14 +140,7 @@ export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHand
       const { message, connection } = claim;
       const gateway = deps.gatewayFor({ baseUrl: connection.baseUrl, apiKey: connection.apiKey });
       try {
-        const result = message.template
-          ? await gateway.sendTemplate({
-              to: message.to,
-              fromAddress: connection.phoneNumberId,
-              templateName: message.template.name,
-              language: message.template.language,
-            })
-          : await gateway.sendText({ to: message.to, fromAddress: connection.phoneNumberId, body: message.body });
+        const result = await send(gateway, connection.phoneNumberId, message, job.messageId);
         // backend-uatis answers `pending` (queued for Meta); for Marmitop the message is `sent` (FR-101).
         await store.markSent(
           job.restaurantId,
