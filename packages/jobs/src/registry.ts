@@ -50,6 +50,6 @@ export function buildRegistry(deps: ServiceDeps, log: Logger, model: AssistantMo
       }),
     );
   // P10: mt_ai_turns, the AI order assistant (ADR-025)
-  if (model !== null) registry.register(createAiTurnHandler({ serviceDeps: deps, model }));
+  if (model !== null) registry.register(createAiTurnHandler({ serviceDeps: deps, model, log }));
   return registry;
 }

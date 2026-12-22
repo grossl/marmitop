@@ -38,6 +38,7 @@ import { AI_INSTRUCTIONS, renderRestaurantBlock, renderTurnContext } from "./pro
 import { loadAiQuota } from "./quota";
 import { loadAiSettings } from "./settings";
 import { type AiToolScope, runAiTool } from "./tools";
+import { showTypingForTrigger, type TurnWarning } from "./typing";
 
 export type AiTurnOutcome =
   | { readonly kind: "done"; readonly status: AiRunRow["status"]; readonly runId: string }
@@ -344,6 +345,8 @@ async function finish(
 export interface AiTurnSignals {
   readonly budget?: AbortSignal;
   readonly shutdown?: AbortSignal;
+  /** Receives an event name and an error code, never customer text. */
+  readonly onWarning?: TurnWarning;
 }
 
 function combined(signals: AiTurnSignals): AbortSignal | undefined {
@@ -374,6 +377,7 @@ export async function runAiTurn(
   };
   // FR-210, FR-212: after the summary or the order's automatic message, the turn adds no text.
   let replySent = false;
+  let typing: Promise<void> = Promise.resolve();
 
   try {
     let request = started.request;
@@ -401,6 +405,8 @@ export async function runAiTurn(
       return { kind: "done", status, runId };
     }
 
+    // FR-271: beside the first model call. The `finally` waits for it, because Vercel can stop work nobody awaits.
+    typing = showTypingForTrigger(deps, job, signals.onWarning);
     while (tally.modelCalls < AI_MAX_MODEL_CALLS) {
       const res = await model.respond(request, signal);
       tally.modelCalls += 1;
@@ -463,5 +469,7 @@ export async function runAiTurn(
     });
     if (retryable) return { kind: "retry", errorCode: code, runId };
     return { kind: "done", status: "failed", runId };
+  } finally {
+    await typing;
   }
 }
