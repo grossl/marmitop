@@ -1,7 +1,9 @@
 // backend-uatis payload mapping (ADR-002 Amendment 1, 06.api-spec.md). Pure.
 // Webhook events and `GET /v1/messages` items share one message shape, so both map here.
 
+import { ADDRESS_FORM_REPLY_ID, addressFormBody, addressFormOf } from "./ai/address-form";
 import type { MessageButtons } from "./ai/buttons";
+import type { CartAddress } from "./ai/cart";
 import { normalizePhoneE164 } from "./br-documents";
 import { AppError } from "./errors";
 
@@ -17,9 +19,11 @@ export interface GatewayMessage {
   readonly conversationExternalId: string | null;
   readonly direction: MessageDirection;
   readonly body: string;
-  readonly contentType: "text" | "location" | "reply" | "unsupported";
+  readonly contentType: "text" | "location" | "reply" | "form" | "unsupported";
   /** The id of the button or list row the customer tapped (FR-264). Data, not proof. Null otherwise. */
   readonly replyId: string | null;
+  /** The answers of the address form (FR-278). Absent or null otherwise. */
+  readonly addressForm?: CartAddress | null;
   /** Null when backend-uatis sent a state Marmitop does not know. Callers leave the stored status alone. */
   readonly status: MessageStatus | null;
   /** E.164 when it can be normalized; the raw value otherwise; null when absent. */
@@ -177,15 +181,25 @@ export function mapUatisMessage(raw: unknown): GatewayMessage {
   const textBody = textOf(raw.content);
   const locationBody = textBody === null ? locationOf(raw.content) : null;
   const reply = textBody === null && locationBody === null ? replyOf(raw.content) : null;
+  const form = textBody === null && locationBody === null && reply === null ? addressFormOf(raw.content) : null;
   const address = str(raw.contact_address);
   return {
     externalId,
     conversationExternalId: str(raw.conversation_id),
     direction,
-    body: textBody ?? locationBody ?? reply?.title ?? UNSUPPORTED_MEDIA_BODY,
+    body: textBody ?? locationBody ?? reply?.title ?? (form === null ? UNSUPPORTED_MEDIA_BODY : addressFormBody(form)),
     contentType:
-      textBody !== null ? "text" : locationBody !== null ? "location" : reply !== null ? "reply" : "unsupported",
-    replyId: reply?.id ?? null,
+      textBody !== null
+        ? "text"
+        : locationBody !== null
+          ? "location"
+          : reply !== null
+            ? "reply"
+            : form !== null
+              ? "form"
+              : "unsupported",
+    replyId: form === null ? (reply?.id ?? null) : ADDRESS_FORM_REPLY_ID,
+    ...(form === null ? {} : { addressForm: form }),
     status: mapStatus(raw.status),
     contactAddress: address ? (normalizePhoneE164(address) ?? address) : null,
     createdAt: date(raw.created_at, "message.created_at"),
@@ -267,6 +281,7 @@ export function buildUatisSendInteractiveBody(input: {
   fromAddress: string;
   body: string;
   buttons: MessageButtons;
+  formId?: string;
 }) {
   const { body, buttons } = input;
   const interactive =
@@ -274,7 +289,9 @@ export function buildUatisSendInteractiveBody(input: {
       ? { kind: "buttons" as const, body, buttons: buttons.buttons }
       : buttons.kind === "list"
         ? { kind: "list" as const, body, button: buttons.button, sections: [{ rows: buttons.rows }] }
-        : { kind: "link" as const, body, link: buttons.link };
+        : buttons.kind === "link"
+          ? { kind: "link" as const, body, link: buttons.link }
+          : { kind: "form" as const, form_id: input.formId, body, button: buttons.button };
   return { to: input.to, from_address: input.fromAddress, interactive };
 }
 

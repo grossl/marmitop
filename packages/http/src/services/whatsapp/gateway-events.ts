@@ -16,6 +16,7 @@ import type { ServiceDeps } from "../../deps";
 import { ingestInboundMessage } from "../messaging/ingest-inbound";
 import { afterInboundMessage } from "./after-inbound";
 import type { AutomaticResult } from "./automatic";
+import { resendFormAsText } from "../ai/address-form";
 
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 
@@ -76,7 +77,17 @@ export async function applyGatewayMessage(
     select id from public.messages where restaurant_id = ${restaurantId} and external_id = ${message.externalId}
   `;
   if (known !== undefined) {
-    return applyStatusUpdate(tx, restaurantId, message.externalId, message.status, message.failure ?? null);
+    const result = await applyStatusUpdate(
+      tx,
+      restaurantId,
+      message.externalId,
+      message.status,
+      message.failure ?? null,
+    );
+    if (result.action === "status_updated" && result.status === "failed") {
+      await resendFormAsText(tx, restaurantId, known.id, deps.clock.now());
+    }
+    return result;
   }
   if (message.direction === "out") return { action: "ignored", reason: "unknown_outbound" };
   if (message.contactAddress === null || !E164.test(message.contactAddress)) {
@@ -87,6 +98,7 @@ export async function applyGatewayMessage(
     phone: message.contactAddress,
     body: message.body,
     replyId: message.replyId,
+    formAnswers: message.addressForm ?? null,
     externalId: message.externalId,
     receivedAt: message.createdAt,
   });

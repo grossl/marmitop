@@ -16,6 +16,7 @@ import {
   confirmButtonId,
   dropShortChange,
   formatBRL,
+  isCustomerName,
   menuLinkButton,
   missingCartFields,
   quoteCart,
@@ -173,11 +174,7 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   const next = dropShortChange(addressed, total.totalCents);
   await saveCart(tx, scope.restaurantId, scope.conversationId, cart, next);
   // FR-216: an empty saved name (it equals the phone) takes the name at once; a saved name stays.
-  if (input.customer_name !== null && input.customer_name.trim() !== "") {
-    await tx`
-      update public.customers set name = ${input.customer_name.trim()}
-      where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId} and name = phone`;
-  }
+  if (isCustomerName(input.customer_name)) await saveCustomerName(tx, scope, input.customer_name.trim());
   const delivery = next.fulfillment === "delivery";
   return ok({
     items: total.items.map((i) => ({
@@ -198,15 +195,30 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   });
 }
 
+/** FR-216, FR-275: fills an empty saved name: the phone, or text with no letter. A real name stays. */
+async function saveCustomerName(tx: Tx, scope: AiToolScope, name: string): Promise<void> {
+  const [saved] = await tx<{ name: string; phone: string }[]>`
+    select name, phone from public.customers
+    where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}`;
+  if (saved === undefined || (saved.name !== saved.phone && isCustomerName(saved.name))) return;
+  await tx`
+    update public.customers set name = ${name}
+    where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}`;
+}
+
 // FR-217: an empty delivery address takes the customer's saved address, so a returning customer is not
 // asked again. The summary shows it, and an address from the customer replaces it in the cart.
 async function withSavedAddress(tx: Tx, scope: AiToolScope, cart: CartState): Promise<CartState> {
-  if (cart.fulfillment !== "delivery" || Object.values(cart.address).some((v) => v !== null)) return cart;
+  const { logradouro, numero, bairro, complemento } = cart.address;
+  // A number or complement alone ("número 9") belongs to the saved street. A neighborhood means another address.
+  if (cart.fulfillment !== "delivery" || logradouro !== null || bairro !== null) return cart;
   const [saved] = await tx<CartAddress[]>`
     select logradouro, numero, bairro, complemento from public.customers
     where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}`;
   if (!saved?.logradouro) return cart;
-  return applyCartPatch(cart, { address: saved });
+  return applyCartPatch(cart, {
+    address: { ...saved, numero: numero ?? saved.numero, complemento: complemento ?? saved.complemento },
+  });
 }
 
 async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: unknown): Promise<AiToolResult> {
@@ -336,9 +348,7 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   // (ingest-inbound.ts). A saved name is never replaced.
   const name = cart.state.customerName;
   if (name !== null) {
-    await tx`
-      update public.customers set name = ${name}
-      where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId} and name = phone`;
+    await saveCustomerName(tx, scope, name);
   }
 
   let created: Awaited<ReturnType<typeof createOrderInTx>>;
@@ -387,6 +397,8 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
         complemento = coalesce(complemento, ${address.complemento}::text),
         bairro = coalesce(bairro, ${address.bairro}::text)
       where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}
+        -- Never mix two addresses: fill the gaps only when the street is the same.
+        and (logradouro is null or lower(logradouro) = lower(${address.logradouro}::text))
     `;
   }
   const status = created.status;
@@ -443,6 +455,9 @@ async function replyWithButtons(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
       const { allowPickup } = await loadOrderSettings(tx, scope.restaurantId);
       if (!allowPickup) return fail("pickup_disabled", "Only Entrega is available. Reply with plain text.");
     }
+    // A known address does not refuse the form: the customer may want another one.
+    if (buttons === "address" && (empty || state.fulfillment !== "delivery"))
+      return fail("not_needed", "The address form is only for Entrega, with items in the cart. Reply with plain text.");
     if (buttons === "payment" && (empty || state.paymentMethod !== null)) return notNeeded;
     if (buttons === "change" && (empty || state.paymentMethod !== "dinheiro" || state.changeAnswered)) return notNeeded;
     interactive = buttonSet(buttons);

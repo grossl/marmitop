@@ -1,5 +1,6 @@
 // WhatsAppGateway port (ADR-002, ADR-014; FR-100, FR-101). Adapters: UatisGateway (http), FakeGateway.
 
+import type { GatewayForm } from "../ai/address-form";
 import type { MessageButtons } from "../ai/buttons";
 import type { GatewayMessage, MessageDirection, MessageStatus } from "../uatis-mapping";
 
@@ -21,6 +22,8 @@ export interface SendTemplateInput {
 /** FR-265. `body` is the text above the buttons, and the whole message when the buttons are refused. */
 export interface SendInteractiveInput extends SendTextInput {
   readonly buttons: MessageButtons;
+  /** The backend-uatis form, from `ensureForm`. Needed when `buttons.kind` is `form` (FR-277). */
+  readonly formId?: string;
 }
 
 export interface SendResult {
@@ -99,6 +102,8 @@ export interface WhatsAppGateway {
   sendTemplate(input: SendTemplateInput): Promise<SendResult>;
   /** Reply buttons, a list, or one link (FR-265). A 422 `validation_failed` means that nothing was sent. */
   sendInteractive(input: SendInteractiveInput): Promise<SendResult>;
+  /** Finds a form by name, or creates it (FR-277). Creating needs an admin key. Returns its id. */
+  ensureForm(form: GatewayForm): Promise<string>;
   /** Shows "digitando…" for an inbound message and marks it as read (FR-271). */
   showTyping(externalId: string): Promise<void>;
   listMessages(input?: ListMessagesInput): Promise<ListMessagesResult>;

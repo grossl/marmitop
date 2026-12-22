@@ -1,7 +1,7 @@
 // ai_carts access (12.ai-order-assistant.md "Cart lifetime"). The cart stores ids and
 // quantities only, never prices (ADR-006).
 
-import { AI_CART_ABANDON_MS, AI_SUMMARY_TTL_MS, type CartState, emptyCart } from "@mt/core";
+import { AI_CART_ABANDON_MS, AI_SUMMARY_TTL_MS, type CartState, emptyCart, isCustomerName } from "@mt/core";
 import type { PaymentMethod, Tx } from "@mt/db";
 
 export interface StoredCart {
@@ -78,8 +78,20 @@ const ABANDON_AFTER_SECONDS = AI_CART_ABANDON_MS / 1000;
  * The open cart; else a cart placed in the last 30 minutes (so a repeated place_order returns the
  * same order); else a new empty cart. An older placed cart never answers a later "sim". An open
  * cart untouched for 6 hours becomes `abandoned` and a new empty cart takes its place.
+ * A cart with no name takes the customer's saved name (FR-275), so a known customer is not asked.
  */
 export async function loadCart(tx: Tx, restaurantId: string, conversationId: string): Promise<StoredCart> {
+  const cart = await readCart(tx, restaurantId, conversationId);
+  if (isCustomerName(cart.state.customerName)) return cart;
+  const [saved] = await tx<{ name: string }[]>`
+    select cu.name from public.conversations c
+    join public.customers cu on cu.restaurant_id = c.restaurant_id and cu.id = c.customer_id
+    where c.id = ${conversationId} and c.restaurant_id = ${restaurantId} and cu.name <> cu.phone`;
+  if (!isCustomerName(saved?.name)) return cart;
+  return { ...cart, state: { ...cart.state, customerName: saved.name } };
+}
+
+async function readCart(tx: Tx, restaurantId: string, conversationId: string): Promise<StoredCart> {
   const [r] = await tx<(Row & { expired: boolean })[]>`
     select id, status, items, fulfillment, customer_name, logradouro, numero, complemento, bairro,
       payment_method, change_answered, change_for_cents, version, summary_message_id, summary_version, summary_sent_at, order_id, updated_at,

@@ -1,4 +1,4 @@
-// covers FR-265, FR-266, FR-267, FR-268, FR-270, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
+// covers FR-275, FR-276, FR-277, FR-265, FR-266, FR-267, FR-268, FR-270, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { buttonSet, confirmButtonId, FixedClock } from "@mt/core";
 import { type Db, withRestaurantContext } from "@mt/db";
@@ -102,7 +102,7 @@ describe("update_cart", () => {
   test("returns totals and missing fields; stores no price", async () => {
     await db`update public.customers set logradouro = null, numero = null, bairro = null where id = ${a.customerId}`;
     const r = json((await run("update_cart", cartInput("delivery"))).content);
-    expect(r.missing).toEqual(["logradouro", "bairro"]);
+    expect(r.missing).toEqual(["logradouro", "numero", "bairro"]);
     expect(typeof r.total).toBe("string");
     const [c] = await db<{ items: unknown[]; fulfillment: string }[]>`
       select items, fulfillment from public.ai_carts where conversation_id = ${a.conversationId} and status = 'open'`;
@@ -258,7 +258,7 @@ describe("saved address (FR-217)", () => {
   test("a customer with no saved address still has the address missing", async () => {
     await db`update public.customers set logradouro = null, numero = null, bairro = null where id = ${a.customerId}`;
     const r = await address(cartInput("delivery"));
-    expect(r.missing).toEqual(["logradouro", "bairro"]);
+    expect(r.missing).toEqual(["logradouro", "numero", "bairro"]);
   });
 });
 
@@ -318,7 +318,7 @@ describe("customer back-fill (FR-187)", () => {
     expect((await customer()).name).toBe("Maria");
   });
 
-  test("a saved address is kept", async () => {
+  test("a saved address is kept, and never mixed with another street", async () => {
     await placeWith(
       cartInput("delivery", { logradouro: "Rua Nova", numero: "9", bairro: "Centro", complemento: "ap 2" }),
       null,
@@ -326,7 +326,7 @@ describe("customer back-fill (FR-187)", () => {
     expect(await customer()).toMatchObject({
       logradouro: "Rua das Flores",
       numero: "342",
-      complemento: "ap 2",
+      complemento: null,
       bairro: "Vila Madalena",
     });
   });
@@ -337,15 +337,10 @@ describe("customer back-fill (FR-187)", () => {
     expect(await customer()).toMatchObject({ logradouro: null, numero: "10", complemento: "casa 3" });
   });
 
-  test("a delivery cart with a street but no numero never erases a saved numero", async () => {
-    await db`update public.customers set logradouro = null, numero = '10', complemento = null where id = ${a.customerId}`;
-    await placeWith(cartInput("delivery", { logradouro: "Rua Nova", numero: null, bairro: "Centro" }), null);
-    expect(await customer()).toMatchObject({
-      logradouro: "Rua Nova",
-      numero: "10",
-      complemento: null,
-      bairro: "Vila Madalena",
-    });
+  test("the same street fills the saved numero and complemento", async () => {
+    await db`update public.customers set numero = null where id = ${a.customerId}`;
+    await placeWith(cartInput("delivery", { numero: "9", complemento: "ap 2" }), null);
+    expect(await customer()).toMatchObject({ logradouro: "Rua das Flores", numero: "9", complemento: "ap 2" });
   });
 });
 
@@ -707,5 +702,46 @@ describe("summary buttons and stale taps (FR-268, FR-270)", () => {
     const now = await openCart();
     await inbound("Confirmar", later, confirmButtonId(now.id, now.version));
     expect((await run("place_order", {})).ok).toBe(true);
+  });
+});
+
+describe("name and address (ADR-049)", () => {
+  const unnamed = () => db`update public.customers set name = phone where id = ${a.customerId}`;
+  const savedName = async () =>
+    (await db<{ name: string }[]>`select name from public.customers where id = ${a.customerId}`)[0]!.name;
+
+  test("the first order needs a name, and saves it (FR-275)", async () => {
+    await unnamed();
+    expect(json((await run("update_cart", cartInput("pickup"))).content).missing).toEqual(["customer_name"]);
+    expect(await run("send_order_summary", {})).toMatchObject({ ok: false, errorCode: "cart_incomplete" });
+    const phone = await run("update_cart", { ...cartInput("pickup"), customer_name: "+5511988887777" });
+    expect(json(phone.content).missing).toEqual(["customer_name"]);
+    const named = await run("update_cart", { ...cartInput("pickup"), customer_name: "Ana" });
+    expect(json(named.content).missing).toEqual([]);
+    expect(await savedName()).toBe("Ana");
+  });
+
+  test("a saved name is enough, and it stays", async () => {
+    expect(json((await run("update_cart", cartInput("pickup"))).content).missing).toEqual([]);
+    await run("update_cart", { ...cartInput("pickup"), customer_name: "Outra" });
+    expect(await savedName()).toBe("Maria");
+  });
+
+  test("a saved address with no number asks only for the number (FR-276)", async () => {
+    await db`update public.customers set numero = null where id = ${a.customerId}`;
+    expect(json((await run("update_cart", cartInput("delivery"))).content).missing).toEqual(["numero"]);
+    const r = json((await run("update_cart", cartInput("delivery", { numero: "7" }))).content);
+    expect(r).toMatchObject({ missing: [], address: { logradouro: "Rua das Flores", numero: "7" } });
+  });
+
+  test("the form is stored for Entrega only (FR-277)", async () => {
+    const send = () => run("reply_with_buttons", { text: "Qual é o endereço?", buttons: "address" });
+    await run("update_cart", cartInput("pickup"));
+    expect(await send()).toMatchObject({ ok: false, errorCode: "not_needed" });
+    await run("update_cart", cartInput("delivery"));
+    expect((await send()).ok).toBe(true);
+    const [m] = await db<{ interactive: unknown }[]>`
+      select interactive from public.messages where ai_run_id = ${scope.runId}`;
+    expect(m!.interactive).toEqual(buttonSet("address"));
   });
 });

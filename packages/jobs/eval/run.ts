@@ -2,7 +2,15 @@
 // Usage: ANTHROPIC_API_KEY=… bun run --cwd packages/jobs eval:ai [--case "<name>"] [--dry]
 // --dry runs one case with a scripted model: no network, no key. It checks the harness, not the model.
 
-import { AI_TURN_BUDGET_MS, type AssistantModel, ScriptedAssistantModel, type ScriptedStep } from "@mt/core";
+import {
+  ADDRESS_FORM_REPLY_ID,
+  addressFormBody,
+  AI_TURN_BUDGET_MS,
+  type AssistantModel,
+  type CartAddress,
+  ScriptedAssistantModel,
+  type ScriptedStep,
+} from "@mt/core";
 import type { Db } from "@mt/db";
 import { createTestDb, type RestaurantFixture, seedRestaurant, truncateAll } from "@mt/db/test-harness";
 import { runAiTurn, type ServiceDeps } from "@mt/http";
@@ -118,6 +126,7 @@ type OrderRow = {
   id: string;
   fulfillment: string;
   bairro: string | null;
+  numero: string | null;
   payment_method: string | null;
   change_for_cents: number | null;
 };
@@ -125,7 +134,7 @@ type OrderRow = {
 /** Orders the assistant created in this case: never the fixture's own order. */
 function caseOrders(db: Db, r: RestaurantFixture): Promise<OrderRow[]> {
   return db<OrderRow[]>`
-    select id, fulfillment, bairro, payment_method, change_for_cents from public.orders
+    select id, fulfillment, bairro, numero, payment_method, change_for_cents from public.orders
     where restaurant_id = ${r.restaurantId} and id <> ${r.orderId} and source = 'whatsapp'
       and ai_run_id in (select id from public.ai_runs where restaurant_id = ${r.restaurantId} and id <> ${r.aiRunId})`;
 }
@@ -133,18 +142,25 @@ function caseOrders(db: Db, r: RestaurantFixture): Promise<OrderRow[]> {
 interface Turn {
   readonly body: string;
   readonly replyId: string | null;
+  readonly form: CartAddress | null;
 }
 
 /** A tap uses the newest button with that title. Null when the assistant never sent it. */
 async function resolveTurn(db: Db, conversationId: string, turn: CustomerTurn): Promise<Turn | null> {
-  if (typeof turn === "string") return { body: turn, replyId: null };
+  if (typeof turn === "string") return { body: turn, replyId: null, form: null };
+  if ("form" in turn) {
+    const [sent] = await db`
+      select 1 from public.messages where conversation_id = ${conversationId} and interactive->>'kind' = 'form' limit 1`;
+    if (sent === undefined) return null;
+    return { body: addressFormBody(turn.form), replyId: ADDRESS_FORM_REPLY_ID, form: turn.form };
+  }
   const [b] = await db<{ id: string }[]>`
     select b->>'id' as id
     from public.messages m,
       jsonb_array_elements(coalesce(m.interactive->'buttons', m.interactive->'rows', '[]'::jsonb)) b
     where m.conversation_id = ${conversationId} and b->>'title' = ${turn.tap}
     order by m.created_at desc limit 1`;
-  return b === undefined ? null : { body: turn.tap, replyId: b.id };
+  return b === undefined ? null : { body: turn.tap, replyId: b.id, form: null };
 }
 
 async function runCase(
@@ -163,6 +179,12 @@ async function runCase(
   await db`delete from public.messages where conversation_id = ${r.conversationId}`;
   await db`delete from public.ai_carts where restaurant_id = ${r.restaurantId}`;
   await db`update public.customers set logradouro = null, numero = null, bairro = null where id = ${r.customerId}`;
+  if (c.newCustomer) await db`update public.customers set name = phone where id = ${r.customerId}`;
+  if (c.savedAddress) {
+    const { logradouro, numero, bairro } = c.savedAddress;
+    await db`update public.customers set logradouro = ${logradouro}, numero = ${numero}, bairro = ${bairro}
+             where id = ${r.customerId}`;
+  }
   const model = makeModel(menu);
 
   let replies: string[] = [];
@@ -172,12 +194,13 @@ async function runCase(
     progress.turn = turn;
     const message = await resolveTurn(db, r.conversationId, said);
     if (message === null) {
-      failures.push(`no button "${typeof said === "string" ? said : said.tap}"`);
+      failures.push(`no button "${typeof said === "string" ? said : "tap" in said ? said.tap : "address form"}"`);
       break;
     }
     const [m] = await db<{ id: string }[]>`
-      insert into public.messages (restaurant_id, conversation_id, direction, body, status, reply_id)
-      values (${r.restaurantId}, ${r.conversationId}, 'in', ${message.body}, 'delivered', ${message.replyId}) returning id`;
+      insert into public.messages (restaurant_id, conversation_id, direction, body, status, reply_id, form_answers)
+      values (${r.restaurantId}, ${r.conversationId}, 'in', ${message.body}, 'delivered', ${message.replyId},
+        ${message.form ? JSON.stringify(message.form) : null}::text::jsonb) returning id`;
     await db`update public.conversations set last_inbound_at = now() where id = ${r.conversationId}`;
     if (c.resumeAt !== undefined) {
       const [mode] = await db<
@@ -227,6 +250,7 @@ async function runCase(
     if (o.fulfillment !== c.expect.order.fulfillment) failures.push(`fulfillment ${o.fulfillment}`);
     if (c.expect.order.bairro && o.bairro?.toLowerCase() !== c.expect.order.bairro.toLowerCase())
       failures.push(`bairro ${o.bairro}`);
+    if (c.expect.order.numero && o.numero !== c.expect.order.numero) failures.push(`numero ${o.numero}`);
     const payment = c.expect.order.payment ?? "pix";
     if (o.payment_method !== payment) failures.push(`payment ${o.payment_method} ≠ ${payment}`);
     const change = c.expect.order.changeForCents ?? null;
@@ -251,6 +275,16 @@ async function runCase(
   }
   for (const word of c.expect.neverSays ?? []) {
     if (replies.some((t) => t.toLowerCase().includes(word.toLowerCase()))) failures.push(`said "${word}"`);
+  }
+  if (c.expect.savedName) {
+    const [saved] = await db<{ name: string }[]>`select name from public.customers where id = ${r.customerId}`;
+    if (saved?.name !== c.expect.savedName) failures.push("the name was not saved");
+  }
+  if (c.expect.noForm) {
+    const [form] = await db<{ n: number }[]>`
+      select count(*)::int as n from public.messages
+      where conversation_id = ${r.conversationId} and interactive->>'kind' = 'form'`;
+    if ((form?.n ?? 0) > 0) failures.push("sent the address form");
   }
   if (c.expect.sendsMenuLink) {
     const [link] = await db<{ n: number }[]>`

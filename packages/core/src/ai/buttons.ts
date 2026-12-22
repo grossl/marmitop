@@ -13,9 +13,11 @@ export interface MessageButton {
 export type MessageButtons =
   | { readonly kind: "buttons"; readonly buttons: readonly MessageButton[] }
   | { readonly kind: "list"; readonly button: string; readonly rows: readonly MessageButton[] }
-  | { readonly kind: "link"; readonly link: { readonly title: string; readonly url: string } };
+  | { readonly kind: "link"; readonly link: { readonly title: string; readonly url: string } }
+  /** FR-277. The send job finds the form at backend-uatis; `button` opens it. */
+  | { readonly kind: "form"; readonly form: "address"; readonly button: string };
 
-export type ButtonSet = "fulfillment" | "payment" | "change";
+export type ButtonSet = "fulfillment" | "address" | "payment" | "change";
 
 /** WhatsApp's body limit for a message with reply buttons. */
 export const BUTTONS_BODY_MAX = 1024;
@@ -46,6 +48,7 @@ const SETS: Readonly<Record<ButtonSet, MessageButtons>> = {
       { id: "mt:delivery", title: "Entrega" },
     ],
   },
+  address: { kind: "form", form: "address", button: "Informar endereço" },
   payment: {
     kind: "list",
     button: "Escolher",
@@ -78,7 +81,8 @@ export function summaryButtons(cartId: string, version: number, body: string): M
 /** The labels the inbox shows (FR-272). Reads stored JSON, so it accepts anything. */
 export function buttonTitles(value: unknown): string[] {
   if (typeof value !== "object" || value === null) return [];
-  const v = value as { kind?: unknown; buttons?: unknown; rows?: unknown; link?: unknown };
+  const v = value as { kind?: unknown; button?: unknown; buttons?: unknown; rows?: unknown; link?: unknown };
+  if (v.kind === "form") return typeof v.button === "string" ? [v.button] : [];
   const list = v.kind === "buttons" ? v.buttons : v.kind === "list" ? v.rows : v.kind === "link" ? [v.link] : [];
   if (!Array.isArray(list)) return [];
   return list.flatMap((b: unknown) => {

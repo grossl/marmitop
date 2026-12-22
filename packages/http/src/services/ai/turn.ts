@@ -30,6 +30,7 @@ import { recordUsage } from "../billing/usage";
 import { loadOrderSettings } from "../orders/order-settings";
 import { loadAutomationSettings } from "../whatsapp/automatic";
 import { systemCtx } from "../whatsapp/connection";
+import { takeAddressForm } from "./address-form";
 import { loadCart } from "./cart-store";
 import { confirmByTap } from "./confirm-tap";
 import { loadTodayMenu } from "./menu";
@@ -255,6 +256,8 @@ async function start(deps: ServiceDeps, job: AiTurnJob): Promise<Started | AiTur
       return { kind: "done", status: guard.status, runId } as const;
     }
 
+    // FR-278: before the tap check, so an address sent after the summary makes the old Confirmar out of date.
+    await takeAddressForm(t, job.restaurantId, job.conversationId);
     const [trigger] = await t<{ reply_id: string | null }[]>`
       select reply_id from public.messages where id = ${job.triggerMessageId} and restaurant_id = ${job.restaurantId}`;
     const confirm = parseConfirmId(trigger?.reply_id ?? null);

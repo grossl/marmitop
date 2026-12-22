@@ -2,6 +2,7 @@
 // against UatisGateway (with a stub server in packages/http).
 
 import { describe, expect, test } from "bun:test";
+import { ADDRESS_FORM } from "../ai/address-form";
 import { buttonSet } from "../ai/buttons";
 import { GatewayError } from "../ports/gateway-error";
 import type { WhatsAppGateway } from "../ports/whatsapp-gateway";
@@ -51,6 +52,21 @@ export function whatsappGatewayContract(name: string, create: () => Promise<What
           fromAddress: "pn-1",
           body: "Retirada ou Entrega?",
           buttons: buttonSet("fulfillment"),
+        });
+        expect(r.externalId.length).toBeGreaterThan(0);
+      });
+    });
+
+    test("ensureForm creates the form once, and the form can be sent (FR-277)", async () => {
+      await withHarness(async ({ gateway }) => {
+        const formId = await gateway.ensureForm(ADDRESS_FORM);
+        expect(await gateway.ensureForm(ADDRESS_FORM)).toBe(formId);
+        const r = await gateway.sendInteractive({
+          to: "+5511999990000",
+          fromAddress: "pn-1",
+          body: "Qual é o endereço?",
+          buttons: buttonSet("address"),
+          formId,
         });
         expect(r.externalId.length).toBeGreaterThan(0);
       });
