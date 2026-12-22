@@ -495,6 +495,20 @@ const SPECS: TableSpec[] = [
       insert into public.print_jobs (restaurant_id, order_id) values (${f.restaurantId}, ${f.orderId})`,
   },
   {
+    table: "print_pairings",
+    tenantColumn: "restaurant_id",
+    pkColumn: "id",
+    pk: (f) => f.printPairingId,
+    select: "admin",
+    insert: "admin",
+    update: null,
+    delete: "admin",
+    updateSet: "used_at = now()",
+    insertRow: (tx, f) => tx`
+      insert into public.print_pairings (restaurant_id, code_hash, code_challenge, device_name)
+      values (${f.restaurantId}, ${randHex()}, ${randHex().slice(0, 43)}, 'Caixa')`,
+  },
+  {
     table: "usage_events",
     tenantColumn: "restaurant_id",
     pkColumn: "id",

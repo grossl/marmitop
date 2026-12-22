@@ -1,5 +1,6 @@
 // covers FR-254, NFR-064
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 
 import { runOnce } from "./agent";
 import { loadConfig } from "./config";
@@ -211,6 +212,6 @@ describe("loadConfig", () => {
     );
     const config = loadConfig({ MT_API_URL: "http://a", MT_API_KEY: KEY, MT_PRINTER: "Elgin_i8" });
     expect(config).toMatchObject({ pollMs: 3000, columns: 48, printer: "Elgin_i8" });
-    expect(config.statePath.endsWith("/.marmitop/printed-jobs.json")).toBe(true);
+    expect(config.statePath.endsWith(join(".marmitop", "printed-jobs.json"))).toBe(true);
   });
 });

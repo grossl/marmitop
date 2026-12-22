@@ -14,6 +14,9 @@ import { requireScreen } from "@/lib/server/session";
 
 export const metadata: Metadata = { title: "Configurações — Marmitop" };
 
+// The GitHub Release that a `print-app-v*` tag publishes (ADR-051).
+const PRINT_APP_URL = "https://github.com/grossl/marmitop/releases/latest/download/Marmitop-Impressora.exe";
+
 // Role gate on the server (FR-005, FR-098): a screen the role cannot open is a 404.
 // Secrets never reach this component: `getSettings` returns "configured" and last4 only (FR-094).
 export default async function SettingsRoute({
@@ -46,6 +49,7 @@ export default async function SettingsRoute({
         uatisOutcome={uatis}
         // ADR-046, FR-260: the button shows only when the server can finish the flow.
         uatisConnectAvailable={uatisConnectAvailability(deps).available}
+        printAppUrl={process.env.MT_PRINT_APP_URL || PRINT_APP_URL}
       />
     </div>
   );

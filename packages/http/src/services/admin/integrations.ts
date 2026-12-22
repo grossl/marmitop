@@ -89,6 +89,8 @@ export interface ApiKeyListItem {
   readonly name: string;
   readonly prefix: string;
   readonly environment: (typeof API_KEY_ENVIRONMENTS)[number];
+  /** `print`: a computer connected through the print app (ADR-051). */
+  readonly scope: "full" | "print";
   readonly createdAt: string;
   readonly lastUsedAt: string | null;
   readonly revokedAt: string | null;
@@ -149,12 +151,13 @@ export async function loadIntegrationsState(tx: Tx, ctx: ServiceContext): Promis
       name: string;
       prefix: string;
       environment: ApiKeyListItem["environment"];
+      scope: ApiKeyListItem["scope"];
       created_at: Date;
       last_used_at: Date | null;
       revoked_at: Date | null;
     }[]
   >`
-    select id, name, prefix, environment, created_at, last_used_at, revoked_at
+    select id, name, prefix, environment, scope, created_at, last_used_at, revoked_at
     from public.api_keys where restaurant_id = ${ctx.restaurantId}
     order by created_at desc limit 100
   `;
@@ -204,6 +207,7 @@ export async function loadIntegrationsState(tx: Tx, ctx: ServiceContext): Promis
       name: k.name,
       prefix: k.prefix,
       environment: k.environment,
+      scope: k.scope,
       createdAt: k.created_at.toISOString(),
       lastUsedAt: k.last_used_at?.toISOString() ?? null,
       revokedAt: k.revoked_at?.toISOString() ?? null,

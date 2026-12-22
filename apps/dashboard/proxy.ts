@@ -3,7 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { buildCsp, createNonce } from "@/lib/csp";
 import { getPublicEnv } from "@/lib/env";
-import { HOME_PATH } from "@/lib/nav";
+import { CONNECT_PRINTER_PATH, safeNextPath } from "@/lib/next-path";
 
 // Next 16 proxy (formerly middleware). Refreshes the Supabase session cookie
 // on every navigation and redirects unauthenticated requests to /login
@@ -57,15 +57,15 @@ export async function proxy(request: NextRequest) {
 
   if (!user && !isPublic(pathname)) {
     const url = request.nextUrl.clone();
+    // The print app's approval page comes back after login (FR-255); every other page starts at home.
+    const back = pathname === CONNECT_PRINTER_PATH ? pathname + request.nextUrl.search : null;
     url.pathname = "/login";
-    url.search = "";
+    url.search = back ? `?${new URLSearchParams({ next: back })}` : "";
     return NextResponse.redirect(url);
   }
   if (user && pathname === "/login") {
     const url = request.nextUrl.clone();
-    url.pathname = HOME_PATH;
-    url.search = "";
-    return NextResponse.redirect(url);
+    return NextResponse.redirect(new URL(safeNextPath(url.searchParams.get("next")), url));
   }
   return response;
 }

@@ -15,10 +15,14 @@ import { withoutContext, withRestaurantContext } from "@mt/db";
 import { type ApiKeyContext, toDbContext } from "../../context";
 import type { ServiceDeps } from "../../deps";
 
+/** `print`: the print app's key, for /v1/print-jobs only (FR-257, ADR-051). */
+export type ApiKeyScope = "full" | "print";
+
 export interface ApiKeyRecord {
   readonly id: string;
   readonly restaurantId: string;
   readonly environment: ApiKeyEnvironment;
+  readonly scope: ApiKeyScope;
   readonly revokedAt: Date | null;
 }
 
@@ -30,6 +34,7 @@ export interface ApiKeyDirectory {
 export interface AuthenticatedApiKey extends ApiKeyContext {
   /** `live` or `test`. Both reach the same data and gateways (ADR-017); recorded for audit. */
   readonly environment: ApiKeyEnvironment;
+  readonly scope: ApiKeyScope;
 }
 
 const UNAUTHORIZED = () => new AppError("unauthorized", "Missing or invalid API key.");
@@ -48,6 +53,7 @@ export async function authenticateApiKey(
     restaurantId: record.restaurantId,
     role: "attendant",
     environment: record.environment,
+    scope: record.scope,
   };
   try {
     await directory.touch(ctx);
@@ -63,14 +69,28 @@ export function createDbApiKeyDirectory(deps: ServiceDeps): ApiKeyDirectory {
       const [row] = await withoutContext(
         deps.db,
         (tx) =>
-          tx<{ id: string; restaurant_id: string; environment: ApiKeyEnvironment; revoked_at: Date | null }[]>`
-            select id, restaurant_id, environment, revoked_at from mt.api_key_lookup(${hash})
+          tx<
+            {
+              id: string;
+              restaurant_id: string;
+              environment: ApiKeyEnvironment;
+              scope: ApiKeyScope;
+              revoked_at: Date | null;
+            }[]
+          >`
+            select id, restaurant_id, environment, scope, revoked_at from mt.api_key_lookup(${hash})
           `,
         "app_service",
       );
       return row === undefined
         ? null
-        : { id: row.id, restaurantId: row.restaurant_id, environment: row.environment, revokedAt: row.revoked_at };
+        : {
+            id: row.id,
+            restaurantId: row.restaurant_id,
+            environment: row.environment,
+            scope: row.scope,
+            revokedAt: row.revoked_at,
+          };
     },
     async touch(ctx) {
       await withRestaurantContext(

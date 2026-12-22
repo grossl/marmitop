@@ -5,6 +5,15 @@ import type { ClaimedJob, PrintJobApi } from "./ports";
 
 const TIMEOUT_MS = 10_000;
 
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export class HttpPrintJobApi implements PrintJobApi {
   constructor(
     private readonly baseUrl: string,
@@ -21,7 +30,9 @@ export class HttpPrintJobApi implements PrintJobApi {
       redirect: "error",
     });
     const json = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
-    if (!res.ok) throw new Error(`POST ${path} answered ${res.status} ${json?.error?.code ?? ""}`.trim());
+    if (!res.ok) {
+      throw new ApiError(res.status, `POST ${path} answered ${res.status} ${json?.error?.code ?? ""}`.trim());
+    }
     return json;
   }
 

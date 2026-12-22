@@ -5,11 +5,12 @@ import { connection } from "next/server";
 import { LoginForm } from "@/components/login-form";
 import { SetupNotice } from "@/components/setup-notice";
 import { getPublicEnv } from "@/lib/env";
+import { safeNextPath } from "@/lib/next-path";
 
 export const metadata: Metadata = { title: "Entrar — Marmitop" };
 
 // FR-001. The proxy sends signed-in users to /messages.
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   // Request time, so a build without the public env does not bake in the notice.
   await connection();
   const env = getPublicEnv();
@@ -27,7 +28,7 @@ export default async function LoginPage() {
             <p className="text-sm text-muted-foreground">Entre para gerenciar seu restaurante</p>
           </div>
         </div>
-        <LoginForm />
+        <LoginForm next={safeNextPath((await searchParams).next)} />
       </div>
     </main>
   );

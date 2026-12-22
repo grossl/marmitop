@@ -39,7 +39,12 @@ export function respondError(c: Context, deps: ApiDeps, error: unknown): Respons
   return c.json(wire.body, wire.status as 400);
 }
 
-export function apiKeyAuth(deps: ApiDeps, backend: PublicApiBackend): MiddlewareHandler<PublicEnv> {
+/** `allowPrintKeys`: the group also takes a key with scope `print` (FR-257, ADR-051). */
+export function apiKeyAuth(
+  deps: ApiDeps,
+  backend: PublicApiBackend,
+  allowPrintKeys = false,
+): MiddlewareHandler<PublicEnv> {
   return async (c, next) => {
     let apiKey: AuthenticatedApiKey;
     try {
@@ -48,6 +53,10 @@ export function apiKeyAuth(deps: ApiDeps, backend: PublicApiBackend): Middleware
       if (!(error instanceof AppError)) return respondError(c, deps, error);
       deps.log.warn("api key refused", { path: c.req.path });
       return respondError(c, deps, error);
+    }
+    if (apiKey.scope === "print" && !allowPrintKeys) {
+      deps.log.warn("print key refused outside print jobs", { path: c.req.path });
+      return respondError(c, deps, new AppError("forbidden", "This API key can only print orders."));
     }
     c.set("apiKey", apiKey);
     await next();

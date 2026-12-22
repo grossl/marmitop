@@ -9,6 +9,7 @@ import type {
   listCustomersQuerySchema,
   listMenuQuerySchema,
   listOrdersQuerySchema,
+  pairPrintAgentBodySchema,
   patchOrderBodySchema,
   printJobResultBodySchema,
   sendMessageBodySchema,
@@ -19,6 +20,7 @@ import type { z } from "zod";
 import type { ApiKeyContext } from "../../context";
 import type { ServiceDeps } from "../../deps";
 import { type ApiPrintJob, apiClaimPrintJobs, apiReportPrintJobResult } from "../printing/print-jobs";
+import { type PairedPrintAgent, redeemPrintPairing } from "../printing/pairing";
 import { type ApiKeyDirectory, createDbApiKeyDirectory } from "./api-keys";
 import { apiCreateCustomer, apiGetCustomer, apiListCustomers, apiUpdateCustomer } from "./customers";
 import type { Page } from "./cursor";
@@ -53,6 +55,8 @@ export interface PublicApiBackend {
   readonly rateLimiter: ApiRateLimiter;
   readonly idempotency: IdempotencyStore;
   readonly ops: PublicApiOps;
+  /** `POST /v1/print-agent/pair`, before any key exists (FR-256). */
+  readonly pairPrintAgent: (body: z.input<typeof pairPrintAgentBodySchema>) => Promise<PairedPrintAgent>;
 }
 
 export function createPublicApiOps(deps: ServiceDeps): PublicApiOps {
@@ -78,5 +82,6 @@ export function createPublicApiBackend(deps: ServiceDeps): PublicApiBackend {
     rateLimiter: createDbApiRateLimiter(deps),
     idempotency: createDbIdempotencyStore(deps),
     ops: createPublicApiOps(deps),
+    pairPrintAgent: (body) => redeemPrintPairing(deps, body),
   };
 }
