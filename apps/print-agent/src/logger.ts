@@ -6,7 +6,8 @@ import type { Logger } from "./ports";
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
 type Level = keyof typeof LEVELS;
 
-export function createLogger(level: string = "info"): Logger {
+/** `sink` takes each line; by default stdout, or stderr for warnings and errors. */
+export function createLogger(level: string = "info", sink?: (line: string) => void): Logger {
   const min = LEVELS[(level in LEVELS ? level : "info") as Level];
   const emit = (lvl: Level, message: string, fields: Record<string, unknown> = {}) => {
     if (LEVELS[lvl] < min) return;
@@ -17,7 +18,8 @@ export function createLogger(level: string = "info"): Logger {
       msg: message,
       ...fields,
     });
-    if (lvl === "error" || lvl === "warn") console.error(line);
+    if (sink) sink(line);
+    else if (lvl === "error" || lvl === "warn") console.error(line);
     else console.log(line);
   };
   return {

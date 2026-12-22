@@ -1,10 +1,11 @@
 {
   "name": "@mt/print-agent",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "bun src/index.ts",
+    "build:windows": "bun scripts/build-windows.ts",
     "test-print": "bun src/test-print.ts",
     "launchd:install": "bun src/launchd.ts install",
     "launchd:uninstall": "bun src/launchd.ts uninstall",

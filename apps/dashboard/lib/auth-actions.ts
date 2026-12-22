@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { HOME_PATH } from "@/lib/nav";
+import { safeNextPath } from "@/lib/next-path";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 // Supabase Auth email + password (FR-001, FR-002, Appendix A `login`, `logout`).
@@ -43,7 +43,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     return { error: "E-mail ou senha inválidos.", email };
   }
   revalidatePath("/", "layout");
-  redirect(HOME_PATH);
+  redirect(safeNextPath(formData.get("next")));
 }
 
 export async function logoutAction(): Promise<void> {

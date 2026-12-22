@@ -46,6 +46,7 @@ import {
   testWhatsAppConnectionAction,
 } from "@/app/(app)/settings/actions";
 import { AiAssistantCard } from "@/components/ai-assistant-card";
+import { PrinterCard } from "@/components/printer-card";
 import { uatisConnectOutcomeText } from "@/lib/uatis-connect-state";
 import type { ActionResult } from "@/lib/server/action-core";
 
@@ -70,6 +71,7 @@ export function SettingsPage({
   initialTab,
   uatisOutcome,
   uatisConnectAvailable = false,
+  printAppUrl,
 }: {
   settings: SettingsView;
   plan: PlanAndUsage;
@@ -81,6 +83,8 @@ export function SettingsPage({
   /** `?uatis=`: the result of "Conectar com Uatis" (FR-261). */
   uatisOutcome?: string;
   uatisConnectAvailable?: boolean;
+  /** Where "Impressora de pedidos" downloads the print app (FR-259). */
+  printAppUrl: string;
 }) {
   const [activeTab, setActiveTab] = useState<TabId>(() =>
     tabs.some((t) => t.id === initialTab) ? (initialTab as TabId) : "restaurant",
@@ -135,7 +139,7 @@ export function SettingsPage({
 
         <div className="min-w-0 flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-3xl">
-            {activeTab === "restaurant" && <RestaurantSettings settings={settings} />}
+            {activeTab === "restaurant" && <RestaurantSettings settings={settings} printAppUrl={printAppUrl} />}
             {activeTab === "hours" && <HoursSettings settings={settings} />}
             {activeTab === "messages" && <AutomationSettings settings={settings} />}
             {activeTab === "integrations" && (
@@ -323,7 +327,7 @@ const TIMEZONES = [
   "America/Noronha",
 ];
 
-function RestaurantSettings({ settings }: { settings: SettingsView }) {
+function RestaurantSettings({ settings, printAppUrl }: { settings: SettingsView; printAppUrl: string }) {
   const p = settings.profile;
   const [profile, setProfile] = useState({
     name: p.name,
@@ -434,7 +438,7 @@ function RestaurantSettings({ settings }: { settings: SettingsView }) {
             />
             <ToggleRow
               title="Imprimir comanda automaticamente"
-              description="Cada pedido confirmado imprime uma comanda na impressora do balcão. O agente de impressão precisa estar rodando."
+              description="Cada pedido confirmado imprime uma comanda na impressora do balcão. Conecte a impressora em &quot;Impressora de pedidos&quot;."
               checked={prefs.autoPrintOrders}
               onChange={(autoPrintOrders) => setPrefs((prev) => ({ ...prev, autoPrintOrders }))}
             />
@@ -483,6 +487,8 @@ function RestaurantSettings({ settings }: { settings: SettingsView }) {
           </div>
         </Card>
       </form>
+
+      <PrinterCard keys={settings.integrations.apiKeys} downloadUrl={printAppUrl} />
     </div>
   );
 }
@@ -665,7 +671,7 @@ function IntegrationSettings({
       {settings.integrations.whatsapp && <UatisWebhookPanel status={uatisWebhook} />}
       <WebhookCard state={settings.integrations.webhook} />
       {settings.integrations.webhook && <WebhookDeliveriesCard deliveries={deliveries} />}
-      <ApiKeysCard keys={settings.integrations.apiKeys} />
+      <ApiKeysCard keys={settings.integrations.apiKeys.filter((k) => k.scope === "full")} />
     </div>
   );
 }
