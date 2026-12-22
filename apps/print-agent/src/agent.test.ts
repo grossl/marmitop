@@ -211,6 +211,6 @@ describe("loadConfig", () => {
     );
     const config = loadConfig({ MT_API_URL: "http://a", MT_API_KEY: KEY, MT_PRINTER: "Elgin_i8" });
     expect(config).toMatchObject({ pollMs: 3000, columns: 48, printer: "Elgin_i8" });
-    expect(config.statePath.endsWith("/.marmitop/printed-jobs.json")).toBe(true);
+    expect(config.statePath.endsWith(join(".marmitop", "printed-jobs.json"))).toBe(true);
   });
 });

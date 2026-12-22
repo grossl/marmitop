@@ -45,7 +45,8 @@ const SECURITY = {
   "Content-Security-Policy":
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "Cache-Control": "no-store",
-  "Referrer-Policy": "no-referrer",
+  // Not `no-referrer`: with it, browsers send `Origin: null` on the page's own forms.
+  "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
 };
 

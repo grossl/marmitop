@@ -171,6 +171,8 @@ describe("the local screen", () => {
     expect(res.headers.get("set-cookie")).toContain(settings.get().localToken);
     const page = await get("/", { cookie: cookie() });
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
+    // `no-referrer` would make the browser send `Origin: null` on the forms, which a POST refuses.
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
     const body = await page.text();
     expect(body).toContain("Casa &#60;b&#62;");
     expect(body).toContain(`<option value="ELGIN i8" selected>`);
