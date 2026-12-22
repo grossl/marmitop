@@ -1,6 +1,6 @@
-// covers FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
+// covers FR-265, FR-266, FR-267, FR-273, FR-274, FR-184, FR-185, FR-186, FR-187, FR-190, FR-195, NFR-001, FR-216, FR-217
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { FixedClock } from "@mt/core";
+import { buttonSet, FixedClock } from "@mt/core";
 import { type Db, withRestaurantContext } from "@mt/db";
 import { createTestDb, type RestaurantFixture, seedRestaurant } from "@mt/db/test-harness";
 
@@ -34,7 +34,11 @@ async function inbound(body: string, at: Date): Promise<void> {
 
 beforeAll(async () => {
   db = await createTestDb();
-  deps = createTestServiceDeps(db, { clock: new FixedClock(NOW.toISOString()) });
+  deps = createTestServiceDeps(
+    db,
+    { clock: new FixedClock(NOW.toISOString()) },
+    { dashboardUrl: "https://marmitop.test" },
+  );
   a = await seedRestaurant(db, "tools-a");
   b = await seedRestaurant(db, "tools-b");
   // The seed opens Monday only. Open every weekday all day for both restaurants.
@@ -570,5 +574,91 @@ describe("payment (FR-273, FR-274)", () => {
     await pay("pix");
     await order();
     expect(json((await pay(null)).content).missing).toEqual(["payment_method"]);
+  });
+});
+
+describe("reply_with_buttons (FR-265..FR-267)", () => {
+  const reply = (buttons: string, s: AiToolScope = scope) =>
+    run("reply_with_buttons", { text: "Escolha uma opção:", buttons }, s);
+  const sent = () => db<{ body: string; interactive: unknown }[]>`
+    select body, interactive from public.messages where ai_run_id = ${scope.runId} order by created_at`;
+  const fill = (fulfillment: "pickup" | null, payment_method: string | null) =>
+    run("update_cart", { ...cartInput(fulfillment), payment_method });
+
+  test("fulfillment sends the two buttons and silences the turn", async () => {
+    await fill(null, null);
+    expect(await reply("fulfillment")).toMatchObject({ ok: true, silencesReply: true });
+    expect([...(await sent())]).toEqual([{ body: "Escolha uma opção:", interactive: buttonSet("fulfillment") }]);
+  });
+  test("payment sends the list; change sends Sem troco", async () => {
+    await fill("pickup", null);
+    expect((await reply("payment")).ok).toBe(true);
+    expect((await sent())[0]?.interactive).toEqual(buttonSet("payment"));
+    await db`delete from public.messages where ai_run_id = ${scope.runId}`;
+    await fill(null, "dinheiro");
+    expect((await reply("change")).ok).toBe(true);
+    expect((await sent())[0]?.interactive).toEqual(buttonSet("change"));
+  });
+  test("menu sends the public menu link", async () => {
+    await db`update public.restaurants set phone = '+5511999990000' where id = ${a.restaurantId}`;
+    const [r] = await db<
+      { public_id: string }[]
+    >`select public_id from public.restaurants where id = ${a.restaurantId}`;
+    expect((await reply("menu")).ok).toBe(true);
+    expect((await sent())[0]?.interactive).toEqual({
+      kind: "link",
+      link: { title: "Ver cardápio", url: `https://marmitop.test/m/${r!.public_id}` },
+    });
+  });
+  test("no phone or no dashboard URL: menu_link_unavailable", async () => {
+    await db`update public.restaurants set phone = null where id = ${a.restaurantId}`;
+    expect(await reply("menu")).toMatchObject({ ok: false, errorCode: "menu_link_unavailable" });
+    await db`update public.restaurants set phone = '+5511999990000' where id = ${a.restaurantId}`;
+    const plain = createTestServiceDeps(db, { clock: new FixedClock(NOW.toISOString()) });
+    const r = await withRestaurantContext(
+      db,
+      toDbContext(systemCtx(a.restaurantId)),
+      (tx) => runAiTool(tx, plain, scope, "reply_with_buttons", { text: "x", buttons: "menu" }),
+      plain.contextOptions,
+    );
+    expect(r).toMatchObject({ ok: false, errorCode: "menu_link_unavailable" });
+  });
+  test("not_needed: an empty cart, or a value that is already set", async () => {
+    for (const set of ["fulfillment", "payment", "change"])
+      expect(await reply(set)).toMatchObject({ ok: false, errorCode: "not_needed" });
+    await fill("pickup", "pix");
+    for (const set of ["fulfillment", "payment", "change"])
+      expect(await reply(set)).toMatchObject({ ok: false, errorCode: "not_needed" });
+    await run("update_cart", {
+      ...cartInput(null),
+      payment_method: "dinheiro",
+      change: { needed: false, amount_brl: null },
+    });
+    expect(await reply("change")).toMatchObject({ ok: false, errorCode: "not_needed" });
+    expect(await sent()).toHaveLength(0);
+  });
+  test("pickup off: pickup_disabled", async () => {
+    await fill(null, null);
+    await db`update public.restaurant_settings set allow_pickup = false where restaurant_id = ${a.restaurantId}`;
+    expect(await reply("fulfillment")).toMatchObject({ ok: false, errorCode: "pickup_disabled" });
+    await db`update public.restaurant_settings set allow_pickup = true where restaurant_id = ${a.restaurantId}`;
+  });
+  test("one AI message per run, and none after a failed tool", async () => {
+    await fill(null, null);
+    expect(await reply("fulfillment", { ...scope, previousToolFailed: true })).toMatchObject({
+      errorCode: "previous_tool_failed",
+    });
+    expect((await reply("fulfillment")).ok).toBe(true);
+    expect(await reply("fulfillment")).toMatchObject({ ok: false, errorCode: "already_replied" });
+  });
+  test("a person paused the conversation: paused", async () => {
+    await fill(null, null);
+    await db`update public.conversations set ai_mode = 'paused', ai_pause_reason = 'manual' where id = ${a.conversationId}`;
+    expect(await reply("fulfillment")).toMatchObject({ ok: false, errorCode: "paused" });
+    await db`update public.conversations set ai_mode = 'auto', ai_pause_reason = null where id = ${a.conversationId}`;
+  });
+  test("the text has 1 to 1,000 characters", async () => {
+    for (const text of ["", "x".repeat(1001)])
+      expect(await run("reply_with_buttons", { text, buttons: "menu" })).toMatchObject({ errorCode: "invalid_input" });
   });
 });

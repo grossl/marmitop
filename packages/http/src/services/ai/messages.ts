@@ -52,3 +52,11 @@ export async function pauseConversation(
     where id = ${conversationId} and restaurant_id = ${restaurantId}
   `;
 }
+
+/** Locks the conversation. True when a person paused it, so the assistant must not write (12 "Reply"). */
+export async function lockPausedByPerson(tx: Tx, restaurantId: string, conversationId: string): Promise<boolean> {
+  const [c] = await tx<{ ai_mode: string; ai_pause_reason: AiPauseReason | null }[]>`
+    select ai_mode, ai_pause_reason from public.conversations
+    where id = ${conversationId} and restaurant_id = ${restaurantId} for update`;
+  return c?.ai_mode === "paused" && (c.ai_pause_reason === "attendant" || c.ai_pause_reason === "manual");
+}

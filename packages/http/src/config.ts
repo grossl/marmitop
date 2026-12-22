@@ -42,6 +42,8 @@ export interface ServerConfig {
    * "Conectar com Uatis" and only the manual fields show.
    */
   readonly uatisConnect?: UatisConnectConfig | undefined;
+  /** `MT_DASHBOARD_URL`: the public `https` origin of the dashboard, for the menu link (FR-267). Optional. */
+  readonly dashboardUrl?: string | undefined;
 }
 
 export type ConfigResult =
@@ -65,6 +67,18 @@ function isHttpUrl(value: string): boolean {
     return url.protocol === "https:" || url.protocol === "http:";
   } catch {
     return false;
+  }
+}
+
+/** An `https` origin with no path, user info, query, or fragment. Undefined when it does not qualify. */
+function httpsOrigin(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    const bare =
+      url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === "";
+    return url.protocol === "https:" && bare ? url.origin : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -107,6 +121,10 @@ export function readServerConfig(env_: Env = process.env): ConfigResult {
   if (env === "production" && !checkPublicBaseUrl(publicUrl).ok) {
     missing.push("MT_PUBLIC_URL");
   }
+  const dashboardValue = env_.MT_DASHBOARD_URL?.trim();
+  const dashboardUrl = dashboardValue ? httpsOrigin(dashboardValue) : undefined;
+  // A wrong value would send customers a broken link, so it stops the start.
+  if (dashboardValue && dashboardUrl === undefined) missing.push("MT_DASHBOARD_URL");
   if (missing.length > 0 || !databaseUrl || !kek) return { ok: false, missing };
 
   return {
@@ -122,6 +140,7 @@ export function readServerConfig(env_: Env = process.env): ConfigResult {
       allowPrivateHosts,
       publicUrl,
       uatisConnect: readUatisConnectConfig(env_),
+      dashboardUrl,
     },
   };
 }

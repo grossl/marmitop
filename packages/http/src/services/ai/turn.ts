@@ -364,9 +364,13 @@ export async function runAiTurn(
 
       request.messages.push({ role: "assistant", content: res.content, raw: res.raw });
       const results: AssistantToolResultBlock[] = [];
+      let previousToolFailed = false;
       for (const block of res.content) {
         if (block.type !== "tool_use") continue;
-        const r = await tx(deps, job.restaurantId, (t) => runAiTool(t, deps, scope, block.name, block.input));
+        const r = await tx(deps, job.restaurantId, (t) =>
+          runAiTool(t, deps, { ...scope, previousToolFailed }, block.name, block.input),
+        );
+        if (!r.ok) previousToolFailed = true;
         tally.tools.push({ name: block.name, ok: r.ok, error_code: r.errorCode });
         if (r.silencesReply === true) replySent = true;
         results.push({ type: "tool_result", toolUseId: block.id, content: r.content, isError: !r.ok });

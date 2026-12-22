@@ -6,6 +6,7 @@ import {
   type AiPauseReason,
   AppError,
   applyCartPatch,
+  buttonSet,
   type CartAddress,
   type CartState,
   type CartChange,
@@ -13,12 +14,19 @@ import {
   checkPlaceOrder,
   dropShortChange,
   formatBRL,
+  menuLinkButton,
   missingCartFields,
   quoteCart,
   renderOrderSummary,
 } from "@mt/core";
 import type { Tx } from "@mt/db";
-import { emptyToolInputSchema, handoffInputSchema, searchMenuInputSchema, updateCartInputSchema } from "@mt/schemas";
+import {
+  emptyToolInputSchema,
+  handoffInputSchema,
+  replyWithButtonsInputSchema,
+  searchMenuInputSchema,
+  updateCartInputSchema,
+} from "@mt/schemas";
 import type { ZodIssue, ZodTypeAny, z } from "zod";
 
 import type { ServiceDeps } from "../../deps";
@@ -27,7 +35,8 @@ import { loadOrderSettings } from "../orders/order-settings";
 import { systemCtx } from "../whatsapp/connection";
 import { loadCart, saveCart } from "./cart-store";
 import { isRestaurantOpen, loadTodayMenu } from "./menu";
-import { pauseConversation, storeAiMessage } from "./messages";
+import { loadMenuLink } from "./menu-link";
+import { lockPausedByPerson, pauseConversation, storeAiMessage } from "./messages";
 import { loadAiSettings } from "./settings";
 
 export interface AiToolScope {
@@ -35,6 +44,8 @@ export interface AiToolScope {
   readonly conversationId: string;
   readonly customerId: string;
   readonly runId: string;
+  /** An earlier tool call in the same model response failed. */
+  readonly previousToolFailed?: boolean;
 }
 
 export interface AiToolResult {
@@ -393,6 +404,54 @@ async function customerNotified(tx: Tx, restaurantId: string, orderId: string): 
   return (r?.n ?? 0) > 0;
 }
 
+// FR-265..FR-267: the model writes the text and picks a set; the server writes the buttons.
+async function replyWithButtons(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: unknown): Promise<AiToolResult> {
+  const parsed = parse(replyWithButtonsInputSchema, raw);
+  if (!parsed.ok) return parsed.result;
+  const { text, buttons } = parsed.data;
+  // The cart before the conversation, as every tool locks them.
+  const cart = await loadCart(tx, scope.restaurantId, scope.conversationId);
+  if (await lockPausedByPerson(tx, scope.restaurantId, scope.conversationId))
+    return fail("paused", "A person has the conversation. End your turn with no text.");
+  const [own] = await tx<{ n: number }[]>`
+    select count(*)::int as n from public.messages
+    where restaurant_id = ${scope.restaurantId} and ai_run_id = ${scope.runId}`;
+  if ((own?.n ?? 0) > 0) return fail("already_replied", "This turn already sent a message. End it with no text.");
+  if (scope.previousToolFailed === true)
+    return fail("previous_tool_failed", "A tool before this one failed. Read its error first.");
+
+  // A placed cart is finished: the next order starts empty.
+  const state = cart.status === "open" ? cart.state : { ...cart.state, lines: [] };
+  const empty = state.lines.length === 0;
+  const notNeeded = fail("not_needed", "The cart is empty, or this answer is already known. Reply with plain text.");
+  let interactive: ReturnType<typeof buttonSet>;
+  if (buttons === "menu") {
+    const link = await loadMenuLink(tx, deps, scope.restaurantId);
+    if (link === null) return fail("menu_link_unavailable", "There is no menu link. Reply with plain text.");
+    interactive = menuLinkButton(link);
+  } else {
+    if (buttons === "fulfillment") {
+      if (empty || state.fulfillment !== null) return notNeeded;
+      const { allowPickup } = await loadOrderSettings(tx, scope.restaurantId);
+      if (!allowPickup) return fail("pickup_disabled", "Only Entrega is available. Reply with plain text.");
+    }
+    if (buttons === "payment" && (empty || state.paymentMethod !== null)) return notNeeded;
+    if (buttons === "change" && (empty || state.paymentMethod !== "dinheiro" || state.changeAnswered)) return notNeeded;
+    interactive = buttonSet(buttons);
+  }
+  await storeAiMessage(tx, scope.restaurantId, {
+    conversationId: scope.conversationId,
+    body: text,
+    aiRunId: scope.runId,
+    at: deps.clock.now(),
+    interactive,
+  });
+  return {
+    ...ok({ sent: true, note: "The customer received your message with the buttons. End your turn with no text." }),
+    silencesReply: true,
+  };
+}
+
 async function handoff(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: unknown): Promise<AiToolResult> {
   const parsed = parse(handoffInputSchema, raw);
   if (!parsed.ok) return parsed.result;
@@ -415,6 +474,7 @@ const HANDLERS: ReadonlyMap<string, Handler> = new Map<string, Handler>([
   ["update_cart", updateCart],
   ["send_order_summary", sendOrderSummary],
   ["place_order", placeOrder],
+  ["reply_with_buttons", replyWithButtons],
   ["handoff_to_human", handoff],
 ]);
 

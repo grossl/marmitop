@@ -1,4 +1,4 @@
-// The five assistant tools as JSON Schema (12.ai-order-assistant.md "Tools"). Sent to the model
+// The assistant tools as JSON Schema (12.ai-order-assistant.md "Tools"). Sent to the model
 // with strict: true. Strict tool use rejects minimum, maximum, minLength, maxLength, minItems,
 // maxItems, and multipleOf, so limits live in descriptions and Zod enforces them. packages/schemas/src/ai.ts holds the matching Zod schemas that validate input.
 
@@ -9,6 +9,7 @@ export const AI_TOOL_NAMES = [
   "update_cart",
   "send_order_summary",
   "place_order",
+  "reply_with_buttons",
   "handoff_to_human",
 ] as const;
 export type AiToolName = (typeof AI_TOOL_NAMES)[number];
@@ -102,6 +103,25 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
     name: "place_order",
     description: "Create the order. Call it only when the customer's last message confirms the latest summary.",
     inputSchema: noInput,
+  },
+  {
+    name: "reply_with_buttons",
+    description:
+      "Send your reply with buttons the customer can tap. The system writes the buttons. Use it at most once in a turn, as your last step, and end the turn with no text. If it fails, write the reply as plain text.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Your message to the customer, from 1 to 1000 characters." },
+        buttons: {
+          type: "string",
+          enum: ["fulfillment", "payment", "change", "menu"],
+          description:
+            "fulfillment = Retirada or Entrega. payment = the four payment methods. change = Sem troco. menu = a link to the online menu.",
+        },
+      },
+      required: ["text", "buttons"],
+      additionalProperties: false,
+    },
   },
   {
     name: "handoff_to_human",

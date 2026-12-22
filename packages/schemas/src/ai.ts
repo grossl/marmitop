@@ -100,3 +100,10 @@ export const handoffInputSchema = z
   .strict();
 
 export const emptyToolInputSchema = z.object({}).strict();
+
+export const replyWithButtonsInputSchema = z
+  .object({
+    text: z.string().trim().min(1).max(1000),
+    buttons: z.enum(["fulfillment", "payment", "change", "menu"]),
+  })
+  .strict();

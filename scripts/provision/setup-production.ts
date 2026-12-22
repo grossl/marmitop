@@ -251,6 +251,7 @@ async function main(): Promise<void> {
     setVercelEnv(project, "MT_INTERNAL_SECRET", secrets.MT_INTERNAL_SECRET, true);
   }
   setVercelEnv(TARGET.apiProject, "ANTHROPIC_API_KEY", anthropicKey, true);
+  setVercelEnv(TARGET.apiProject, "MT_DASHBOARD_URL", TARGET.dashboardUrl, false);
   const dash = TARGET.dashboardProject;
   setVercelEnv(dash, "NEXT_PUBLIC_SUPABASE_URL", supabaseUrl, false);
   setVercelEnv(dash, "NEXT_PUBLIC_SUPABASE_ANON_KEY", publishableKey(), false);
