@@ -1,6 +1,6 @@
 // Settings requests (Appendix A, FR-080..FR-084, FR-096).
 
-import { ORDER_STATUS_MESSAGE_KINDS } from "@mt/core";
+import { neighborhoodKey, ORDER_STATUS_MESSAGE_KINDS } from "@mt/core";
 import { z } from "zod";
 import { centsSchema, ibgeCodeSchema, optionalOf, ufSchema } from "./common";
 
@@ -51,6 +51,33 @@ export const saveOrderPreferencesSchema = z.object({
   /** FR-250, ADR-038. */
   autoPrintOrders: z.boolean().default(false),
 });
+
+/** `saveDeliveryFees` (FR-280, ADR-050): the whole list. */
+export const saveDeliveryFeesSchema = z
+  .object({
+    fees: z
+      .array(
+        z.object({
+          neighborhood: z.string().trim().min(1, "Informe o bairro.").max(60, "Use até 60 caracteres."),
+          feeCents: centsSchema,
+        }),
+      )
+      .max(200, "Use até 200 bairros."),
+  })
+  .superRefine((v, ctx) => {
+    const seen = new Set<string>();
+    v.fees.forEach((f, i) => {
+      const key = neighborhoodKey(f.neighborhood);
+      if (key === "" || seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["fees", i, "neighborhood"],
+          message: key === "" ? "Informe o bairro." : "Este bairro já está na lista.",
+        });
+      }
+      seen.add(key);
+    });
+  });
 
 const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use o formato HH:MM.");
 

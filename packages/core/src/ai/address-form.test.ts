@@ -1,8 +1,14 @@
-// covers FR-276, FR-277, FR-278, FR-272
+// covers FR-283, FR-276, FR-277, FR-278, FR-272
 import { describe, expect, test } from "bun:test";
 
 import { buildUatisSendInteractiveBody, mapUatisMessage } from "../uatis-mapping";
-import { ADDRESS_FORM, ADDRESS_FORM_REPLY_ID, addressFormOf, normalizeHouseNumber } from "./address-form";
+import {
+  ADDRESS_FORM,
+  ADDRESS_FORM_REPLY_ID,
+  addressFormFor,
+  addressFormOf,
+  normalizeHouseNumber,
+} from "./address-form";
 import { buttonSet, buttonTitles } from "./buttons";
 
 const reply = (answers: unknown) => ({
@@ -97,5 +103,44 @@ describe("address form", () => {
       button: "Informar endereço",
     });
     expect(buttonTitles(buttonSet("address"))).toEqual(["Informar endereço"]);
+  });
+});
+
+describe("address form with a list of neighborhoods (FR-283)", () => {
+  const field = (names: readonly string[], name: string) =>
+    addressFormFor(names).definition.fields.find((f) => f.name === name);
+
+  test("shows the names and Outro bairro, inside the WhatsApp limits", () => {
+    const names = Array.from({ length: 19 }, (_, i) => `Bairro ${i}`.padEnd(30, "x"));
+    const list = field(names, "mt_bairro_lista");
+    expect(list?.options).toHaveLength(20);
+    expect(list?.options?.at(-1)?.title).toBe("Outro bairro");
+    for (const o of list?.options ?? []) {
+      expect(o.id).toMatch(/^[a-zA-Z0-9_-]{1,40}$/);
+      expect(o.title.length).toBeLessThanOrEqual(30);
+    }
+    expect(field(names, "mt_bairro")).toMatchObject({ required: false });
+    expect(addressFormFor(names).name.length).toBeLessThanOrEqual(100);
+  });
+
+  test("no names, 20 names, or a long name: the customer types it", () => {
+    expect(addressFormFor([])).toBe(ADDRESS_FORM);
+    expect(addressFormFor(Array.from({ length: 20 }, (_, i) => `B${i}`))).toBe(ADDRESS_FORM);
+    expect(addressFormFor(["Centro", "x".repeat(31)])).toBe(ADDRESS_FORM);
+  });
+
+  test("the form name changes with the names, not with their order", () => {
+    const name = addressFormFor(["Centro", "Vila Nova"]).name;
+    expect(addressFormFor(["Vila Nova", "Centro"]).name).toBe(name);
+    expect(addressFormFor(["Centro", "Vila Norte"]).name).not.toBe(name);
+    expect(name).not.toBe(ADDRESS_FORM.name);
+  });
+
+  test.each([
+    ["a picked name", { mt_bairro_lista: "vila-nova", mt_bairro: "ignored" }, "Vila Nova"],
+    ["another one, typed", { mt_bairro_lista: "_outro", mt_bairro: "Sul" }, "Sul"],
+    ["another one, not typed", { mt_bairro_lista: "_outro" }, null],
+  ])("%s", (_name, answers, bairro) => {
+    expect(addressFormOf(reply({ mt_rua: "Rua A", mt_numero: "1", ...answers }))?.bairro ?? null).toBe(bairro);
   });
 });

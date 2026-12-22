@@ -1,4 +1,4 @@
-// covers FR-275, FR-278, FR-279, FR-270, NFR-001
+// covers FR-283, FR-275, FR-278, FR-279, FR-270, NFR-001
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   ADDRESS_FORM_REPLY_ID,
@@ -206,5 +206,19 @@ describe("a form that WhatsApp fails (FR-279)", () => {
     const before = await texts();
     await apply({ externalId, direction: "out", status: "failed" });
     expect(await texts()).toBe(before);
+  });
+});
+
+describe("a picked neighborhood (FR-283)", () => {
+  test("takes the saved name in the cart and in the message", async () => {
+    await db`update public.restaurant_settings set
+      delivery_fees = '[{"neighborhood":"Jardim América","fee_cents":900}]'::jsonb where restaurant_id = ${a.restaurantId}`;
+    await turn(await receive({}), [cartStep("delivery"), { text: "Qual é o endereço?" }]);
+    const id = await submit({ ...ADDRESS, bairro: "Jardim America" });
+    const [m] = await db<{ body: string }[]>`select body from public.messages where id = ${id}`;
+    expect(m?.body).toContain("Bairro: Jardim América");
+    await turn(id, [{ text: "Certo!" }]);
+    expect(await cart()).toMatchObject({ bairro: "Jardim América" });
+    await db`update public.restaurant_settings set delivery_fees = '[]'::jsonb where restaurant_id = ${a.restaurantId}`;
   });
 });

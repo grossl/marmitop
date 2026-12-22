@@ -8,6 +8,7 @@ import { Button } from "@mt/ui/components/button";
 import { Input } from "@mt/ui/components/input";
 import { Badge } from "@mt/ui/components/badge";
 import { cn } from "@mt/ui/lib/utils";
+import { deliveryFeeFor } from "@mt/core/delivery-fee";
 import type { FormProduct, OrderFormData, PickerCustomer } from "@mt/http";
 import { PAYMENT_LABELS, formatCents, parseMoneyToCents } from "@/components/orders-format";
 import {
@@ -206,8 +207,9 @@ export function ManualOrderPage({
 
   // Display only: the server recomputes every price and the total (ADR-006).
   const subtotal = cart.reduce((sum, i) => sum + i.unitPriceCents * i.qty, 0);
-  const fee = fulfillment === "delivery" ? form.deliveryFeeCents : 0;
-  const total = subtotal + fee;
+  // FR-284: null while the fee depends on a neighborhood that is still empty.
+  const fee = fulfillment === "delivery" ? deliveryFeeFor(form, address.bairro) : 0;
+  const total = subtotal + (fee ?? 0);
 
   const changeCents = payment === "dinheiro" && changeFor.trim() ? parseMoneyToCents(changeFor) : null;
   const changeInvalid = payment === "dinheiro" && changeFor.trim() !== "" && changeCents === null;
@@ -249,6 +251,7 @@ export function ManualOrderPage({
       <span className="mb-1 block text-muted-foreground">{label}</span>
       <Input
         value={address[name]}
+        list={name === "bairro" && form.deliveryFees.length > 0 ? "delivery-neighborhoods" : undefined}
         onChange={(e) => setAddress((a) => ({ ...a, [name]: e.target.value }))}
         aria-invalid={Boolean(fieldErrors[name])}
       />
@@ -473,6 +476,13 @@ export function ManualOrderPage({
               {field("numero", "Número", "col-span-2")}
               {field("complemento", "Complemento", "col-span-3")}
               {field("bairro", "Bairro", "col-span-3")}
+              <datalist id="delivery-neighborhoods">
+                {form.deliveryFees.map((f) => (
+                  <option key={f.neighborhood} value={f.neighborhood}>
+                    {formatCents(f.feeCents)}
+                  </option>
+                ))}
+              </datalist>
               {field("cidade", "Cidade", "col-span-3")}
               {field("uf", "UF", "col-span-1")}
               {field("cep", "CEP", "col-span-2")}
@@ -592,7 +602,7 @@ export function ManualOrderPage({
             </div>
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Entrega</dt>
-              <dd>{formatCents(fee)}</dd>
+              <dd>{fee === null ? "Informe o bairro" : formatCents(fee)}</dd>
             </div>
             <div className="flex items-center justify-between pt-2">
               <dt className="font-semibold">Total</dt>

@@ -39,6 +39,7 @@ describe("prompt", () => {
       allowPickup: true,
       menuLink: true,
       deliveryFee: "R$ 5,00",
+      neighborhoodFees: [],
       deliveryEstimateMinutes: 45,
       personaName: "Ana",
       extraInstructions: null,
@@ -59,6 +60,10 @@ describe("prompt", () => {
     expect(a).toContain("s1");
     expect(a).toContain("Retirada: sim");
     expect(a).toContain("Menu link: available");
+    expect(a).toContain("Delivery fee: R$ 5,00\n");
+    // FR-282
+    const listed = renderRestaurantBlock({ ...input, neighborhoodFees: [{ neighborhood: "Centro", fee: "R$ 3,00" }] });
+    expect(listed).toContain("Delivery fee by neighborhood: Centro R$ 3,00. Any other neighborhood: R$ 5,00");
   });
   test("turn context holds the cart as JSON", () => {
     expect(renderTurnContext({ cart: null, customerName: "João", savedAddress: null })).toContain('"cart": null');

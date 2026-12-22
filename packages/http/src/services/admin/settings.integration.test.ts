@@ -1,4 +1,4 @@
-// covers FR-081, FR-082, FR-083, FR-084, FR-200, FR-092, FR-093, FR-096, FR-098, FR-150, FR-151, FR-154, FR-155, FR-240
+// covers FR-280, FR-081, FR-082, FR-083, FR-084, FR-200, FR-092, FR-093, FR-096, FR-098, FR-150, FR-151, FR-154, FR-155, FR-240
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AppError } from "@mt/core";
 import type { Db } from "@mt/db";
@@ -7,7 +7,7 @@ import { createTestDb, type RestaurantFixture, seedRestaurant } from "@mt/db/tes
 import type { ServiceDeps } from "../../deps";
 import { createTestServiceDeps, userCtx } from "../../testing";
 import { getPlanAndUsage } from "./plan";
-import { getSettings, saveAutomaticMessage, saveBusinessHours, saveOrderPreferences } from "./settings";
+import { getSettings, saveAutomaticMessage, saveBusinessHours, saveDeliveryFees, saveOrderPreferences } from "./settings";
 
 let db: Db;
 let deps: ServiceDeps;
@@ -213,5 +213,38 @@ describe("getPlanAndUsage", () => {
 
   test("an attendant is refused", async () => {
     expect(code(await getPlanAndUsage(deps, attendant(), undefined).catch((e) => e))).toBe("forbidden");
+  });
+});
+
+describe("saveDeliveryFees (FR-280)", () => {
+  const fees = [
+    { neighborhood: "Centro", feeCents: 500 },
+    { neighborhood: "Vila Nova", feeCents: 800 },
+  ];
+
+  test("an admin replaces the list; the other preferences and B stay", async () => {
+    const before = (await getSettings(deps, admin(), undefined)).preferences;
+    expect(await saveDeliveryFees(deps, admin(), { fees })).toEqual({ fees });
+    const after = await getSettings(deps, admin(), undefined);
+    expect(after.deliveryFees).toEqual(fees);
+    expect(after.preferences).toEqual(before);
+    const [other] = await db<{ delivery_fees: unknown[] }[]>`
+      select delivery_fees from public.restaurant_settings where restaurant_id = ${b.restaurantId}`;
+    expect(other?.delivery_fees).toEqual([]);
+    // The other card saves its own columns only.
+    await saveOrderPreferences(deps, admin(), before);
+    expect((await getSettings(deps, admin(), undefined)).deliveryFees).toEqual(fees);
+    await saveDeliveryFees(deps, admin(), { fees: [] });
+    expect((await getSettings(deps, admin(), undefined)).deliveryFees).toEqual([]);
+  });
+
+  test("an attendant is refused", async () => {
+    expect(code(await saveDeliveryFees(deps, attendant(), { fees }).catch((e) => e))).toBe("forbidden");
+  });
+
+  test("the database refuses a value that is not a list", async () => {
+    const error = await db`update public.restaurant_settings set delivery_fees = '{}'::jsonb
+      where restaurant_id = ${a.restaurantId}`.catch((e) => e);
+    expect(error.code).toBe("23514");
   });
 });

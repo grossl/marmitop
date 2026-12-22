@@ -1,9 +1,10 @@
-// covers FR-080, FR-081, FR-082, FR-083, FR-084, FR-095, FR-096, FR-200, FR-240, ADR-028
+// covers FR-280, FR-080, FR-081, FR-082, FR-083, FR-084, FR-095, FR-096, FR-200, FR-240, ADR-028
 import { describe, expect, test } from "bun:test";
 import {
   AUTOMATIC_MESSAGE_KINDS,
   saveAutomaticMessageSchema,
   saveBusinessHoursSchema,
+  saveDeliveryFeesSchema,
   saveOrderPreferencesSchema,
   saveProfileSchema,
 } from "./settings";
@@ -176,5 +177,26 @@ describe("saveAutomaticMessageSchema (FR-084)", () => {
       templateName: null,
       templateLanguage: null,
     });
+  });
+});
+
+describe("saveDeliveryFeesSchema (FR-280)", () => {
+  const parse = (...names: string[]) =>
+    saveDeliveryFeesSchema.safeParse({ fees: names.map((neighborhood) => ({ neighborhood, feeCents: 500 })) });
+
+  test("accepts an empty list and different names", () => {
+    expect(parse().success).toBe(true);
+    expect(parse("Centro", "Centro Histórico").success).toBe(true);
+  });
+  test.each([
+    [["Jardim América", "jardim america"], 1],
+    [["Centro", "--"], 1],
+    [["x".repeat(61)], 0],
+  ])("refuses %p", (names, row) => {
+    const r = parse(...names);
+    expect(r.error?.issues[0]?.path).toEqual(["fees", row, "neighborhood"]);
+  });
+  test("refuses a negative fee", () => {
+    expect(saveDeliveryFeesSchema.safeParse({ fees: [{ neighborhood: "A", feeCents: -1 }] }).success).toBe(false);
   });
 });

@@ -52,6 +52,19 @@ const base = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("createOrder", () => {
+  test("the fee follows the neighborhood, and the order keeps it (FR-281)", async () => {
+    const setFees = (json: string) =>
+      db`update public.restaurant_settings set delivery_fees = ${json}::text::jsonb where restaurant_id = ${a.restaurantId}`;
+    await setFees('[{"neighborhood":"Vila Madalena","fee_cents":900}]');
+    const listed = await createOrder(deps, att(), base({ bairro: "vila madalena" }));
+    const other = await createOrder(deps, att(), base({ bairro: "Pinheiros" }));
+    const pickup = await createOrder(deps, att(), base({ fulfillment: "pickup" }));
+    expect((await getOrderFormData(deps, att(), undefined)).deliveryFees).toHaveLength(1);
+    await setFees("[]");
+    const fee = async (id: string) => (await getOrder(deps, att(), { orderId: id })).deliveryFeeCents;
+    expect([await fee(listed.id), await fee(other.id), await fee(pickup.id)]).toEqual([900, 500, 0]);
+  });
+
   test("computes the total on the server and snapshots the items (FR-037, FR-038)", async () => {
     const created = await createOrder(deps, att(), base());
     expect(created.status).toBe("aguardando");

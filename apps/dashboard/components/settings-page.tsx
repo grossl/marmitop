@@ -46,6 +46,7 @@ import {
   testWhatsAppConnectionAction,
 } from "@/app/(app)/settings/actions";
 import { AiAssistantCard } from "@/components/ai-assistant-card";
+import { DeliveryFeesCard } from "@/components/delivery-fees-card";
 import { uatisConnectOutcomeText } from "@/lib/uatis-connect-state";
 import type { ActionResult } from "@/lib/server/action-core";
 
@@ -483,6 +484,8 @@ function RestaurantSettings({ settings }: { settings: SettingsView }) {
           </div>
         </Card>
       </form>
+
+      <DeliveryFeesCard initial={settings.deliveryFees} defaultFeeCents={pr.deliveryFeeCents} />
     </div>
   );
 }

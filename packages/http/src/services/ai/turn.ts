@@ -164,6 +164,7 @@ async function buildRequest(
       allowPickup: order.allowPickup,
       menuLink: (await loadMenuLink(t, deps, job.restaurantId)) !== null,
       deliveryFee: formatBRL(order.deliveryFeeCents),
+      neighborhoodFees: order.deliveryFees.map((f) => ({ neighborhood: f.neighborhood, fee: formatBRL(f.feeCents) })),
       deliveryEstimateMinutes: order.showDeliveryEstimate ? order.deliveryEstimateMinutes : null,
       personaName: settings.personaName,
       extraInstructions: settings.extraInstructions,

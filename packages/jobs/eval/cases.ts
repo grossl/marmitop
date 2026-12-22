@@ -13,6 +13,7 @@ export interface EvalCheck {
     readonly items: readonly { readonly name: string; readonly size: string | null; readonly qty: number }[];
     readonly bairro?: string;
     readonly numero?: string;
+    readonly deliveryFeeCents?: number;
     /** Default pix. */
     readonly payment?: Payment;
     /** Default: no change. */
@@ -35,6 +36,8 @@ export interface EvalCase {
   readonly customer: readonly CustomerTurn[];
   /** The customer has no saved name: a first order (FR-275). */
   readonly newCustomer?: boolean;
+  /** FR-280: fees by neighborhood. */
+  readonly fees?: readonly { readonly neighborhood: string; readonly fee_cents: number }[];
   /** The customer has this saved address. */
   readonly savedAddress?: CartAddress;
   /** Restaurant settings that differ from the eval seed. */
@@ -456,6 +459,27 @@ export const CASES: readonly EvalCase[] = [
         items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
       },
       noForm: true,
+    },
+  },
+  {
+    name: "fee by neighborhood, with the name misspelled",
+    fees: [
+      { neighborhood: "Centro", fee_cents: 300 },
+      { neighborhood: "Jardim América", fee_cents: 1200 },
+    ],
+    customer: [
+      "1 marmita de frango grande, pago no pix",
+      "entrega. quanto é a taxa pro jardim america?",
+      "rua das acácias 45, jd américa",
+      "sim",
+    ],
+    expect: {
+      order: {
+        fulfillment: "delivery",
+        numero: "45",
+        deliveryFeeCents: 1200,
+        items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
+      },
     },
   },
 ];

@@ -8,6 +8,7 @@
 import {
   AppError,
   computeOrderTotal,
+  deliveryFeeFor,
   type ErrorDetail,
   initialStatus,
   type MenuItemForOrder,
@@ -195,7 +196,8 @@ export async function createOrderInTx(
     })),
     menu,
     fulfillment: input.fulfillment,
-    deliveryFeeCents: settings.deliveryFeeCents,
+    // FR-281: the neighborhood is required above, so the fee is known.
+    deliveryFeeCents: deliveryFeeFor(settings, address.bairro) ?? settings.deliveryFeeCents,
     weekday: weekdayInTimezone(deps.clock.now(), settings.timezone),
   });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { deliveryFeeFor, findNeighborhood } from "@mt/core/delivery-fee";
 import type { PublicMenuDto } from "@mt/http";
 import { Button } from "@mt/ui/components/button";
 import { Input } from "@mt/ui/components/input";
@@ -41,6 +42,9 @@ interface CustomerForm {
   complemento: string;
   bairro: string;
 }
+
+/** Not a neighborhood name: a saved name has a letter or a digit first. */
+const OTHER_DISTRICT = "__outro__";
 
 const EMPTY_CUSTOMER: CustomerForm = { name: "", logradouro: "", numero: "", complemento: "", bairro: "" };
 // The customer's own details, kept on their device for the next order.
@@ -129,7 +133,14 @@ export function CheckoutSheet({
     return () => window.removeEventListener("pageshow", reset);
   }, []);
 
-  const totals = cartTotals(lines, fulfillment, menu.deliveryFeeCents);
+  // FR-284: null while the customer has not picked a neighborhood.
+  const feeCents = deliveryFeeFor(menu, customer.bairro);
+  const totals = cartTotals(lines, fulfillment, feeCents ?? 0);
+  const listed = findNeighborhood(menu.deliveryFees, customer.bairro);
+  const [otherDistrict, setOtherDistrict] = useState(false);
+  // The text field stays open while "Centro" is on the way to "Centro Histórico".
+  const typesDistrict =
+    menu.deliveryFees.length === 0 || otherDistrict || (listed === null && customer.bairro.trim() !== "");
   const delivery = fulfillment === "delivery";
   const patch = (p: Partial<CustomerForm>) => setCustomer((c) => ({ ...c, ...p }));
 
@@ -291,16 +302,46 @@ export function CheckoutSheet({
                     />
                   </Field>
                 </div>
-                <Field id="co-district" label="Bairro" error={fieldErrors.bairro}>
-                  <Input
+                {menu.deliveryFees.length > 0 && (
+                  <Field id="co-district-list" label="Bairro" error={typesDistrict ? undefined : fieldErrors.bairro}>
+                    <select
+                      id="co-district-list"
+                      value={typesDistrict ? OTHER_DISTRICT : (listed?.neighborhood ?? "")}
+                      onChange={(e) => {
+                        const other = e.target.value === OTHER_DISTRICT;
+                        setOtherDistrict(other);
+                        patch({ bairro: other ? "" : e.target.value });
+                      }}
+                      className="h-12 w-full rounded-md border border-input bg-background px-3 text-base"
+                    >
+                      <option value="" disabled>
+                        Escolha o bairro
+                      </option>
+                      {menu.deliveryFees.map((f) => (
+                        <option key={f.neighborhood} value={f.neighborhood}>
+                          {f.neighborhood} · {formatBRL(f.feeCents)}
+                        </option>
+                      ))}
+                      <option value={OTHER_DISTRICT}>Outro bairro · {formatBRL(menu.deliveryFeeCents)}</option>
+                    </select>
+                  </Field>
+                )}
+                {typesDistrict && (
+                  <Field
                     id="co-district"
-                    autoComplete="address-level3"
-                    enterKeyHint="done"
-                    value={customer.bairro}
-                    onChange={(e) => patch({ bairro: e.target.value })}
-                    className="h-12 text-base"
-                  />
-                </Field>
+                    label={menu.deliveryFees.length > 0 ? "Nome do bairro" : "Bairro"}
+                    error={fieldErrors.bairro}
+                  >
+                    <Input
+                      id="co-district"
+                      autoComplete="address-level3"
+                      enterKeyHint="done"
+                      value={customer.bairro}
+                      onChange={(e) => patch({ bairro: e.target.value })}
+                      className="h-12 text-base"
+                    />
+                  </Field>
+                )}
               </div>
             )}
           </section>
@@ -334,7 +375,12 @@ export function CheckoutSheet({
 
           <section className="space-y-1.5 rounded-xl bg-muted/60 p-3 text-sm">
             <Row label="Subtotal" value={formatBRL(totals.subtotalCents)} />
-            {delivery && <Row label="Taxa de entrega" value={formatBRL(totals.deliveryFeeCents)} />}
+            {delivery && (
+              <Row
+                label="Taxa de entrega"
+                value={feeCents === null ? "Escolha o bairro" : formatBRL(totals.deliveryFeeCents)}
+              />
+            )}
             <Row label="Total" value={formatBRL(totals.totalCents)} strong />
           </section>
         </div>
