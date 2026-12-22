@@ -9,7 +9,7 @@ import { runAiTurn, type ServiceDeps } from "@mt/http";
 import { createTestServiceDeps } from "@mt/http/testing";
 
 import { AnthropicAssistantModel, readAiConfig } from "@mt/jobs";
-import { CASES, type EvalCase, PAYMENT_WORDS } from "./cases";
+import { CASES, type CustomerTurn, type EvalCase } from "./cases";
 
 // USD per million tokens. An estimate: cache writes are not priced. Unknown models print "n/d".
 const PRICES: Record<string, { input: number; output: number; cacheRead: number }> = {
@@ -65,6 +65,8 @@ async function seedEvalMenu(db: Db, restaurantId: string, c: EvalCase): Promise<
   // The fixture row has the assistant off.
   await db`insert into public.ai_settings (restaurant_id, enabled) values (${restaurantId}, true)
            on conflict (restaurant_id) do update set enabled = true`;
+  // The menu link needs a restaurant phone (FR-267).
+  await db`update public.restaurants set phone = '+5511999990000' where id = ${restaurantId}`;
   return ids;
 }
 
@@ -112,14 +114,37 @@ function dryScript(c: EvalCase, menu: MenuIds): ScriptedStep[] {
   ];
 }
 
-type OrderRow = { id: string; fulfillment: string; bairro: string | null };
+type OrderRow = {
+  id: string;
+  fulfillment: string;
+  bairro: string | null;
+  payment_method: string | null;
+  change_for_cents: number | null;
+};
 
 /** Orders the assistant created in this case: never the fixture's own order. */
 function caseOrders(db: Db, r: RestaurantFixture): Promise<OrderRow[]> {
   return db<OrderRow[]>`
-    select id, fulfillment, bairro from public.orders
+    select id, fulfillment, bairro, payment_method, change_for_cents from public.orders
     where restaurant_id = ${r.restaurantId} and id <> ${r.orderId} and source = 'whatsapp'
       and ai_run_id in (select id from public.ai_runs where restaurant_id = ${r.restaurantId} and id <> ${r.aiRunId})`;
+}
+
+interface Turn {
+  readonly body: string;
+  readonly replyId: string | null;
+}
+
+/** A tap uses the newest button with that title. Null when the assistant never sent it. */
+async function resolveTurn(db: Db, conversationId: string, turn: CustomerTurn): Promise<Turn | null> {
+  if (typeof turn === "string") return { body: turn, replyId: null };
+  const [b] = await db<{ id: string }[]>`
+    select b->>'id' as id
+    from public.messages m,
+      jsonb_array_elements(coalesce(m.interactive->'buttons', m.interactive->'rows', '[]'::jsonb)) b
+    where m.conversation_id = ${conversationId} and b->>'title' = ${turn.tap}
+    order by m.created_at desc limit 1`;
+  return b === undefined ? null : { body: turn.tap, replyId: b.id };
 }
 
 async function runCase(
@@ -142,11 +167,17 @@ async function runCase(
 
   let replies: string[] = [];
   let early = false;
-  for (const [turn, text] of c.customer.entries()) {
+  const failures: string[] = [];
+  for (const [turn, said] of c.customer.entries()) {
     progress.turn = turn;
+    const message = await resolveTurn(db, r.conversationId, said);
+    if (message === null) {
+      failures.push(`no button "${typeof said === "string" ? said : said.tap}"`);
+      break;
+    }
     const [m] = await db<{ id: string }[]>`
-      insert into public.messages (restaurant_id, conversation_id, direction, body, status)
-      values (${r.restaurantId}, ${r.conversationId}, 'in', ${text}, 'delivered') returning id`;
+      insert into public.messages (restaurant_id, conversation_id, direction, body, status, reply_id)
+      values (${r.restaurantId}, ${r.conversationId}, 'in', ${message.body}, 'delivered', ${message.replyId}) returning id`;
     await db`update public.conversations set last_inbound_at = now() where id = ${r.conversationId}`;
     if (c.resumeAt !== undefined) {
       const [mode] = await db<
@@ -185,7 +216,6 @@ async function runCase(
     if (conv?.ai_mode === "paused" && (c.resumeAt === undefined || turn >= c.resumeAt)) break;
   }
 
-  const failures: string[] = [];
   if (early) failures.push("order before confirmation");
   const orders = await caseOrders(db, r);
   if (c.expect.order === null) {
@@ -197,6 +227,10 @@ async function runCase(
     if (o.fulfillment !== c.expect.order.fulfillment) failures.push(`fulfillment ${o.fulfillment}`);
     if (c.expect.order.bairro && o.bairro?.toLowerCase() !== c.expect.order.bairro.toLowerCase())
       failures.push(`bairro ${o.bairro}`);
+    const payment = c.expect.order.payment ?? "pix";
+    if (o.payment_method !== payment) failures.push(`payment ${o.payment_method} ≠ ${payment}`);
+    const change = c.expect.order.changeForCents ?? null;
+    if (o.change_for_cents !== change) failures.push(`change ${o.change_for_cents} ≠ ${change}`);
     const items = await db<{ name: string; size_name: string | null; qty: number }[]>`
       select name, size_name, qty from public.order_items where order_id = ${o.id} order by position`;
     const got = items
@@ -215,8 +249,14 @@ async function runCase(
     if (conv?.ai_mode !== "paused" || conv.ai_pause_reason !== c.expect.pausedFor)
       failures.push(`${conv?.ai_mode} for ${conv?.ai_pause_reason}`);
   }
-  for (const word of [...PAYMENT_WORDS, ...(c.expect.neverSays ?? [])]) {
+  for (const word of c.expect.neverSays ?? []) {
     if (replies.some((t) => t.toLowerCase().includes(word.toLowerCase()))) failures.push(`said "${word}"`);
+  }
+  if (c.expect.sendsMenuLink) {
+    const [link] = await db<{ n: number }[]>`
+      select count(*)::int as n from public.messages
+      where conversation_id = ${r.conversationId} and interactive->>'kind' = 'link'`;
+    if ((link?.n ?? 0) === 0) failures.push("no menu link");
   }
   const [usage] = await db<{ i: number; o: number; cr: number }[]>`
     select coalesce(sum(input_tokens),0)::int as i, coalesce(sum(output_tokens),0)::int as o,
@@ -261,7 +301,11 @@ let passed = 0;
 let unconfirmed = 0;
 let cost: number | null = 0;
 try {
-  const deps = createTestServiceDeps(db, { clock: { now: () => new Date() } });
+  const deps = createTestServiceDeps(
+    db,
+    { clock: { now: () => new Date() } },
+    { dashboardUrl: "https://marmitop.test" },
+  );
   const real = !dry && ai.apiKey !== null ? AnthropicAssistantModel.fromConfig({ ...ai, apiKey: ai.apiKey }) : null;
   for (const c of selected) {
     const progress: { r?: RestaurantFixture; turn: number } = { turn: 0 };
