@@ -2,7 +2,7 @@
 // listConversations, getConversation, markConversationRead, sendMessage).
 // Attendant and admin.
 
-import { AppError, assertFreeTextAllowed, isWithinServiceWindow, SERVICE_WINDOW_MS } from "@mt/core";
+import { AppError, assertFreeTextAllowed, buttonTitles, isWithinServiceWindow, SERVICE_WINDOW_MS } from "@mt/core";
 import { QUEUES, sendJob, type Tx } from "@mt/db";
 import {
   conversationIdActionSchema,
@@ -48,6 +48,8 @@ export interface MessageDto {
   readonly createdAt: string;
   /** True when the AI order assistant wrote the message. */
   readonly fromAi: boolean;
+  /** Titles of the buttons or rows sent with the message (FR-272). Empty for the others. */
+  readonly buttons: readonly string[];
 }
 
 export interface ConversationDetail {
@@ -165,11 +167,12 @@ export const getConversation = defineService({
         error_code: string | null;
         created_at: Date;
         ai_run_id: string | null;
+        interactive: unknown;
       }[]
     >`
       select * from (
         select m.id, m.direction, m.body, m.status, m.order_id, o.code as order_code,
-               m.automatic_kind, m.error_code, m.created_at, m.ai_run_id
+               m.automatic_kind, m.error_code, m.created_at, m.ai_run_id, m.interactive
         from public.messages m
         left join public.orders o on o.restaurant_id = m.restaurant_id and o.id = m.order_id
         where m.restaurant_id = ${ctx.restaurantId} and m.conversation_id = ${row.id}
@@ -201,6 +204,7 @@ export const getConversation = defineService({
           errorCode: m.error_code,
           createdAt: m.created_at.toISOString(),
           fromAi: m.ai_run_id !== null,
+          buttons: buttonTitles(m.interactive),
         }),
       ),
       orders,
