@@ -43,9 +43,10 @@ export async function changeOrderStatusInTx(
       fulfillment: Fulfillment;
       conversation_id: string | null;
       customer_id: string;
+      delivery_fee_pending: boolean;
     }[]
   >`
-    select id, code, status, fulfillment, conversation_id, customer_id from public.orders
+    select id, code, status, fulfillment, conversation_id, customer_id, delivery_fee_pending from public.orders
     where restaurant_id = ${ctx.restaurantId} and id = ${orderId}
     for update
   `;
@@ -107,6 +108,7 @@ export async function changeOrderStatusInTx(
       fulfillment: order.fulfillment,
       conversationId: order.conversation_id,
       customerId: order.customer_id,
+      feePending: order.delivery_fee_pending,
       now,
     });
   }

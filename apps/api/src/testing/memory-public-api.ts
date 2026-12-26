@@ -282,6 +282,7 @@ export class MemoryPublicApi {
             notes: typeof body.notes === "string" ? body.notes : null,
             subtotal_cents: 1890 * body.items.length,
             delivery_fee_cents: 0,
+            delivery_fee_pending: false,
             total_cents: 1890 * body.items.length,
             source: "api",
             conversation_id: null,

@@ -4,6 +4,7 @@
 // agent renders the claimed job, then `encodeEscPos` turns the lines into bytes.
 // A double-size line holds half the columns.
 
+import { FEE_PENDING_LABEL } from "../delivery-fee";
 import { type GeoPoint, mapsUrl, PIN_LABEL } from "../location";
 import { formatBRL } from "../money";
 import { PAYMENT_LABELS } from "../payment-labels";
@@ -54,6 +55,8 @@ export interface OrderTicketInput {
   readonly changeForCents: number | null;
   readonly subtotalCents: number;
   readonly deliveryFeeCents: number;
+  /** FR-292: staff have not set the fee yet. */
+  readonly deliveryFeePending?: boolean;
   readonly totalCents: number;
 }
 
@@ -191,9 +194,14 @@ export function renderOrderTicket(input: OrderTicketInput, columns: number = TIC
   }
 
   lines.push(rule("-"));
+  const feePending = input.deliveryFeePending === true;
   lines.push(...leftRight("Subtotal", money(input.subtotalCents), columns).map((t) => ({ text: t })));
   if (input.fulfillment === "delivery") {
-    lines.push(...leftRight("Taxa de entrega", money(input.deliveryFeeCents), columns).map((t) => ({ text: t })));
+    lines.push(
+      ...leftRight("Taxa de entrega", feePending ? FEE_PENDING_LABEL : money(input.deliveryFeeCents), columns).map(
+        (t) => ({ text: t }),
+      ),
+    );
   }
   lines.push(
     ...leftRight("TOTAL", money(input.totalCents), half).map((t) => ({ text: t, bold: true, size: "double" as const })),
@@ -201,9 +209,8 @@ export function renderOrderTicket(input: OrderTicketInput, columns: number = TIC
   const payment = input.paymentMethod === null ? "A definir" : PAYMENT_LABELS[input.paymentMethod];
   lines.push(...plain(`Pagamento: ${payment}`));
   if (input.paymentMethod === "dinheiro" && input.changeForCents !== null) {
-    lines.push(
-      ...plain(`Troco para ${money(input.changeForCents)} (levar ${money(input.changeForCents - input.totalCents)})`),
-    );
+    const bring = feePending ? "" : ` (levar ${money(input.changeForCents - input.totalCents)})`;
+    lines.push(...plain(`Troco para ${money(input.changeForCents)}${bring}`));
   }
   return lines;
 }

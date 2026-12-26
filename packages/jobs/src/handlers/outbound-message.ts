@@ -17,7 +17,7 @@
 //                           ─ no form, or 404 on it ────────▶ the same text without the form, once (FR-279)
 
 import {
-  addressDetailsFormFor,
+  ADDRESS_DETAILS_FORM,
   addressFormFor,
   classifyOutboundSend,
   GatewayError,
@@ -121,8 +121,11 @@ export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHand
       let formId: string | undefined;
       if (message.interactive.kind === "form") {
         try {
-          const formFor = message.interactive.form === "address_details" ? addressDetailsFormFor : addressFormFor;
-          formId = await gateway.ensureForm(formFor(message.neighborhoods ?? []));
+          const form =
+            message.interactive.form === "address_details"
+              ? ADDRESS_DETAILS_FORM
+              : addressFormFor(message.neighborhoods ?? []);
+          formId = await gateway.ensureForm(form);
         } catch (error) {
           // FR-279: no message left yet, so the text can go out whatever the error is.
           const code = error instanceof GatewayError ? error.failure.kind : "unknown";

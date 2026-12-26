@@ -75,6 +75,7 @@ interface OrderRow {
   payment_method: PaymentMethod | null;
   change_for_cents: number | null;
   delivery_fee_cents: number;
+  delivery_fee_pending: boolean;
   total_cents: number;
 }
 
@@ -144,7 +145,7 @@ async function applyFill(tx: Tx, restaurantId: string, orderId: string, order: O
 async function loadOrder(tx: Tx, restaurantId: string, orderId: string): Promise<OrderRow> {
   const [row] = await tx<OrderRow[]>`
     select code, status, fulfillment, customer_id, cep, logradouro, numero, complemento, bairro, cidade, uf,
-           codigo_municipio, latitude, longitude, payment_method, change_for_cents, delivery_fee_cents, total_cents
+           codigo_municipio, latitude, longitude, payment_method, change_for_cents, delivery_fee_cents, delivery_fee_pending, total_cents
     from public.orders where restaurant_id = ${restaurantId} and id = ${orderId}
     for update
   `;
@@ -351,6 +352,17 @@ export const issueInvoice = defineService({
       identifyBuyer: input.identifyBuyer,
       hasActiveInvoice: (active?.n ?? 0) > 0,
     });
+    // FR-292: the invoice would carry a total without the delivery.
+    if (order.delivery_fee_pending) {
+      const problems: InvoiceProblem[] = [
+        {
+          path: "order.delivery_fee_cents",
+          code: "fee_pending",
+          message: "Defina a taxa de entrega do pedido antes de emitir a nota.",
+        },
+      ];
+      return { outcome: "blocked", problems, missingFields: [] };
+    }
     // FR-125, FR-188: an order from the AI assistant may still be "A definir".
     if (order.payment_method === null) {
       const problems: InvoiceProblem[] = [

@@ -11,7 +11,6 @@
 
 import {
   type AddressAnswer,
-  addressDetailsBody,
   addressFormBody,
   findNeighborhood,
   type GatewayMessage,
@@ -79,18 +78,12 @@ export async function applyStatusUpdate(
 /** FR-283: a picked neighborhood takes the name that the restaurant saved, in the address and in the text. */
 async function withSavedNeighborhood(tx: Tx, restaurantId: string, message: GatewayMessage): Promise<GatewayMessage> {
   const form = message.addressForm;
-  const bairro = form?.bairro ?? message.addressDetails?.bairro;
-  if (!bairro) return message;
+  if (!form?.bairro) return message;
   const { deliveryFees } = await loadOrderSettings(tx, restaurantId);
-  const saved = findNeighborhood(deliveryFees, bairro);
+  const saved = findNeighborhood(deliveryFees, form.bairro);
   if (saved === null) return message;
-  if (form) {
-    const addressForm = { ...form, bairro: saved.neighborhood };
-    return { ...message, addressForm, body: addressFormBody(addressForm) };
-  }
-  if (!message.addressDetails) return message;
-  const addressDetails = { ...message.addressDetails, bairro: saved.neighborhood };
-  return { ...message, addressDetails, body: addressDetailsBody(addressDetails) };
+  const addressForm = { ...form, bairro: saved.neighborhood };
+  return { ...message, addressForm, body: addressFormBody(addressForm) };
 }
 
 /** What the next assistant turn copies to the cart (FR-278, FR-286, FR-287). */

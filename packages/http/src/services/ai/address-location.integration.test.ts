@@ -1,4 +1,4 @@
-// covers FR-285, FR-286, FR-287, FR-288, FR-289, FR-290, FR-291, NFR-001
+// covers FR-285, FR-286, FR-287, FR-288, FR-289, FR-290, FR-291, FR-292, FR-293, NFR-001
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   ADDRESS_DETAILS_REPLY_ID,
@@ -18,8 +18,10 @@ import { createTestServiceDeps, userCtx } from "../../testing";
 import { getSettings, saveOrderPreferences } from "../admin/settings";
 import { issueInvoice } from "../invoices/issue";
 import { getCustomer, updateCustomer } from "../messaging/customers";
+import { changeOrderStatus } from "../orders/change-status";
 import { createOrder } from "../orders/create-order";
 import { getOrder } from "../orders/list-orders";
+import { setOrderDeliveryFee } from "../orders/payment";
 import { systemCtx } from "../whatsapp/connection";
 import { applyGatewayMessage } from "../whatsapp/gateway-events";
 import { runAiTurn } from "./turn";
@@ -31,7 +33,7 @@ let phone: string;
 let t = Date.parse("2026-10-13T15:00:00Z");
 const PIN = { latitude: -23.5505, longitude: -46.6333 };
 const OTHER = { latitude: -23.6, longitude: -46.7 };
-const DETAILS: AddressDetails = { numero: "342", complemento: "apto 12", bairro: null };
+const DETAILS: AddressDetails = { numero: "342", complemento: "apto 12" };
 
 async function receive(m: Partial<GatewayMessage>): Promise<string> {
   t += 1000;
@@ -126,14 +128,15 @@ const manual = (over: Record<string, unknown> = {}) =>
     source: "counter",
     ...over,
   });
+const setFee = (orderId: string, deliveryFeeCents: number) =>
+  setOrderDeliveryFee(deps, att(), { orderId, deliveryFeeCents });
 const savePin = (p = PIN) =>
   db`update public.customers set latitude = ${p.latitude}, longitude = ${p.longitude}, numero = '342',
      complemento = 'apto 12' where id = ${a.customerId}`;
-/** Items, pin, number: everything but the confirmation. */
+/** A later order: the saved pin is in the cart, and the customer got the question. */
 async function readyToConfirm() {
-  await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
-  await turn(await sendPin(), [{ text: "Qual é o número?" }]);
-  await turn(await sendDetails(), ask);
+  await savePin();
+  await turn(await receive({}), [order(), ...ask]);
 }
 
 beforeAll(async () => {
@@ -165,17 +168,23 @@ beforeEach(async () => {
 afterAll(async () => db.end());
 
 describe("the chat order with a pin", () => {
-  test("pin, details, tap, summary, order; the customer keeps the pin", async () => {
+  test("pin, details, summary, order, with no question; the next order asks about the kept pin", async () => {
     await db`update public.customers set logradouro = 'Rua Velha', numero = '1', bairro = 'Sul', cep = '01001000'
              where id = ${a.customerId}`;
-    // A saved address is confirmed too, and "Outro endereço" leads to the pin.
+    // A saved address is confirmed, and "Outro endereço" leads to the pin.
     await turn(await receive({}), [order(), ...ask]);
     await turn(await receive(await button("Outro endereço")), [{ text: "Me envia a localização?" }]);
     await turn(await sendPin(), [{ text: "Qual é o número?" }]);
     expect(await cart()).toMatchObject({ ...PIN, logradouro: null, numero: null, bairro: null });
-    await turn(await sendDetails(), ask);
-    await turn(await receive(await button("Sim, está certo")), [tool("send_order_summary"), { text: "" }]);
-    expect(await confirmed()).toBe(true);
+    const calls = await turn(await sendDetails(), [
+      tool("send_address_confirmation"),
+      tool("send_order_summary"),
+      { text: "" },
+    ]);
+    expect(calls).toMatchObject([
+      { ok: false, error_code: "not_needed" },
+      { ok: true, error_code: null },
+    ]);
     await turn(await receive(await button("Confirmar")), []);
 
     const placed = await cart();
@@ -185,6 +194,23 @@ describe("the chat order with a pin", () => {
     expect(view.mapUrl).toBe(mapsUrl(PIN));
     expect(view.addressLine).toStartWith("Localização no mapa, 342 - apto 12");
     expect(await customer()).toMatchObject({ ...PIN, logradouro: null, numero: "342", bairro: null, cep: null });
+
+    const next = await turn(await receive({ body: "quero mais uma" }), [order(), tool("send_order_summary"), ...ask]);
+    expect(next.map((c) => c.error_code)).toEqual([null, "cart_incomplete", null]);
+    await turn(await receive(await button("Sim, entregar aqui")), [tool("send_order_summary"), { text: "" }]);
+    expect(await confirmed()).toBe(true);
+  });
+
+  test("a typed address needs no question, and the saved street does", async () => {
+    await db`update public.customers set logradouro = 'Rua Velha', numero = '1', bairro = 'Sul' where id = ${a.customerId}`;
+    const address = (logradouro: string) =>
+      update({ address: { logradouro, numero: "5", bairro: "Centro", complemento: null } });
+    const codes = async (street: string) =>
+      (await turn(await receive({}), [order(), address(street), tool("send_order_summary"), { text: "" }])).map(
+        (c) => c.error_code,
+      );
+    expect(await codes("rua velha")).toEqual([null, null, "cart_incomplete"]);
+    expect(await codes("Rua Nova")).toEqual([null, null, null]);
   });
 
   test("the pin and the details count when they arrive before one turn", async () => {
@@ -194,18 +220,47 @@ describe("the chat order with a pin", () => {
     expect(await cart()).toMatchObject({ ...PIN, numero: "342" });
   });
 
-  test("a picked neighborhood takes the saved name and its fee", async () => {
-    await fees('[{"neighborhood":"Jardim América","fee_cents":900}]');
+  test("no neighborhood and no fee: the customer reads A confirmar until staff set it", async () => {
+    await fees('[{"neighborhood":"Centro","fee_cents":99900}]');
+    await db`update public.automatic_messages set enabled = true
+             where restaurant_id = ${a.restaurantId} and kind in ('order_received', 'order_confirmed')`;
+    await db`insert into public.automatic_messages (restaurant_id, kind, enabled, body)
+             select ${a.restaurantId}, k, true, 'Pedido {{pedido}}' from unnest(array['order_received','order_confirmed']) k
+             on conflict (restaurant_id, kind) do update set enabled = true`;
     await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
-    await turn(await sendPin(), [{ text: "Qual é o número?" }]);
-    expect(await turn(await sendDetails(), ask)).toMatchObject([{ ok: false, error_code: "not_needed" }]);
-    await turn(await sendDetails({ ...DETAILS, bairro: "Jardim America" }), ask);
-    await turn(await receive(await button("Sim, está certo")), [tool("send_order_summary"), { text: "" }]);
+    await turn(await sendPin(), [{ text: "Tem número ou complemento?" }]);
+    const summary = [tool("send_order_summary"), { text: "" }];
+    expect(await turn(await sendDetails({ numero: "S/N", complemento: null }), summary)).toMatchObject([{ ok: true }]);
+    const last = async (like: string) =>
+      (
+        await db<{ body: string }[]>`
+          select body from public.messages where conversation_id = ${a.conversationId} and direction = 'out'
+            and body like ${like} order by created_at desc limit 1`
+      )[0]?.body;
+    expect(await last("Seu pedido:%")).toMatch(
+      /Taxa de entrega — A confirmar\n\*Total: R\$\s[\d,]+ \+ taxa de entrega\*/,
+    );
     await turn(await receive(await button("Confirmar")), []);
-    const [o] = await db<{ bairro: string; delivery_fee_cents: string }[]>`
-      select bairro, delivery_fee_cents from public.orders where id = ${(await cart()).order_id as string}`;
-    expect(o?.bairro).toBe("Jardim América");
-    expect(Number(o?.delivery_fee_cents)).toBe(900);
+
+    const id = (await cart()).order_id as string;
+    const created = await getOrder(deps, att(), { orderId: id });
+    expect(created).toMatchObject({ bairro: null, numero: "S/N", deliveryFeeCents: 0, deliveryFeePending: true });
+    expect(created.totalCents).toBe(created.subtotalCents);
+    const texts = async () =>
+      (
+        await db<{ body: string }[]>`
+          select body from public.messages where order_id = ${id} and automatic_kind is not null order by created_at`
+      ).map((m) => m.body.endsWith("\n\nTaxa de entrega: A confirmar"));
+    expect(await texts()).toEqual([true]);
+    if (created.status === "aguardando") {
+      await changeOrderStatus(deps, att(), { orderId: id, toStatus: "confirmado" });
+      expect(await texts()).toEqual([true, true]);
+    }
+
+    await setFee(id, 1400);
+    const set = await getOrder(deps, att(), { orderId: id });
+    expect(set).toMatchObject({ deliveryFeeCents: 1400, deliveryFeePending: false });
+    expect(set.totalCents).toBe(set.subtotalCents + 1400);
   });
 
   test("with the method `form`, a pin changes nothing", async () => {
@@ -218,14 +273,14 @@ describe("the chat order with a pin", () => {
 
 describe("the confirmation (FR-288)", () => {
   test("the server refuses the summary without it, also when the model claims it", async () => {
-    await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
-    await turn(await sendPin(), [{ text: "Qual é o número?" }]);
-    const calls = await turn(await sendDetails(), [
+    await savePin();
+    const calls = await turn(await receive({}), [
+      order(),
       update({ address_confirmed: true }),
       tool("send_order_summary"),
       { text: "" },
     ]);
-    expect(calls[1]).toMatchObject({ ok: false, error_code: "cart_incomplete" });
+    expect(calls[2]).toMatchObject({ ok: false, error_code: "cart_incomplete" });
     expect((await cart()).address_confirmed_key).toBeNull();
   });
 
@@ -243,17 +298,25 @@ describe("the confirmation (FR-288)", () => {
 
   test("an old button does not confirm another pin", async () => {
     await readyToConfirm();
-    const old = await button("Sim, está certo");
-    await turn(await sendPin(OTHER), [{ text: "Qual é o número?" }]);
-    await turn(await sendDetails(), [{ text: "ok" }]);
+    const old = await button("Sim, entregar aqui");
+    await savePin(OTHER);
+    await db`delete from public.ai_carts where restaurant_id = ${a.restaurantId}`;
+    await turn(await receive({}), [order(), ...ask]);
     await turn(await receive(old), [{ text: "ok" }]);
     expect((await cart()).address_confirmed_key).toBeNull();
   });
 
-  test("Corrigir takes the confirmation back", async () => {
+  test("Outro endereço and the new pin before one turn: no second question", async () => {
     await readyToConfirm();
-    const no = await button("Corrigir");
-    await turn(await receive(await button("Sim, está certo")), [{ text: "Como vai pagar?" }]);
+    await receive(await button("Outro endereço"));
+    await sendPin(OTHER);
+    expect(await turn(await sendDetails(), [tool("send_order_summary"), { text: "" }])).toMatchObject([{ ok: true }]);
+  });
+
+  test("Outro endereço takes the confirmation back", async () => {
+    await readyToConfirm();
+    const no = await button("Outro endereço");
+    await turn(await receive(await button("Sim, entregar aqui")), [{ text: "Como vai pagar?" }]);
     expect(await confirmed()).toBe(true);
     const calls = await turn(await receive(no), [tool("send_order_summary"), { text: "Me envia a localização?" }]);
     expect(calls[0]).toMatchObject({ ok: false, error_code: "cart_incomplete" });
@@ -265,6 +328,70 @@ describe("the confirmation (FR-288)", () => {
     expect(await cart()).toMatchObject({ ...PIN, numero: "342", complemento: "apto 12" });
     await turn(await receive(await button("Sim, entregar aqui")), [{ text: "ok" }]);
     expect(await confirmed()).toBe(true);
+  });
+});
+
+describe("staff set the fee (FR-292)", () => {
+  const codes = async (p: Promise<unknown>) => {
+    const e = await p.catch((x: unknown) => x);
+    return e instanceof AppError ? [e.code, e.details?.[0]?.code] : e;
+  };
+  const pinned = async (over: Record<string, unknown> = {}) => {
+    await savePin();
+    return (await manual(over)).id;
+  };
+
+  test("a correction is allowed, and each change is audited", async () => {
+    const id = await pinned();
+    await setFee(id, 1000);
+    await setFee(id, 0);
+    const rows = await db<{ context: unknown }[]>`
+      select context from public.audit_logs where entity_id = ${id} and action = 'order.delivery_fee_set' order by created_at, id`;
+    expect(rows.map((r) => r.context)).toEqual(
+      expect.arrayContaining([
+        { from: null, to: 1000 },
+        { from: 1000, to: 0 },
+      ]),
+    );
+    expect(await getOrder(deps, att(), { orderId: id })).toMatchObject({
+      deliveryFeePending: false,
+      deliveryFeeCents: 0,
+    });
+  });
+  test("cash that no longer covers the total is cleared; cash that does stays", async () => {
+    const id = await pinned({ paymentMethod: "dinheiro", changeForCents: 100_00 });
+    expect(await setFee(id, 100)).toMatchObject({ changeCleared: false });
+    expect(await setFee(id, 99_00)).toMatchObject({ changeCleared: true });
+    expect((await getOrder(deps, att(), { orderId: id })).changeForCents).toBeNull();
+  });
+  test("no change for a typed address, a cancelled order, an invoiced order, or another restaurant", async () => {
+    const typed = await manual({ logradouro: "Rua B", numero: "9", bairro: "Centro" });
+    expect((await getOrder(deps, att(), { orderId: typed.id })).deliveryFeePending).toBe(false);
+    expect(await codes(setFee(typed.id, 1))).toEqual(["conflict", "not_location"]);
+    const cancelled = await pinned();
+    await changeOrderStatus(deps, att(), { orderId: cancelled, toStatus: "cancelado" });
+    expect(await codes(setFee(cancelled, 1))).toEqual(["conflict", "order_cancelled"]);
+    const invoiced = await pinned();
+    await db`insert into public.order_invoices (restaurant_id, order_id, kind, status, created_by)
+             values (${a.restaurantId}, ${invoiced}, 'nfce', 'authorized', ${a.adminId})`;
+    expect(await codes(setFee(invoiced, 1))).toEqual(["conflict", "invoice_active"]);
+    const b = await seedRestaurant(db, `address-location-b-${crypto.randomUUID().slice(0, 6)}`);
+    const other = setOrderDeliveryFee(deps, userCtx(b.restaurantId, b.adminId, "admin"), {
+      orderId: await pinned(),
+      deliveryFeeCents: 1,
+    });
+    expect(((await codes(other)) as string[])[0]).toBe("not_found");
+  });
+  test("no invoice while the fee is pending", async () => {
+    const id = await pinned();
+    await changeOrderStatus(deps, att(), { orderId: id, toStatus: "confirmado" });
+    await changeOrderStatus(deps, att(), { orderId: id, toStatus: "pronto" });
+    const r = await issueInvoice(deps, att(), { orderId: id, kind: "nfce" });
+    expect(r).toMatchObject({ outcome: "blocked", problems: [{ code: "fee_pending" }] });
+  });
+  test("with the method `form`, a saved pin keeps the fixed fee", async () => {
+    await method("form");
+    expect((await getOrder(deps, att(), { orderId: await pinned() })).deliveryFeePending).toBe(false);
   });
 });
 
@@ -292,10 +419,10 @@ describe("orders and customers with a pin (FR-289, FR-290)", () => {
     await db`update public.customers set latitude = null, longitude = null where id = ${a.customerId}`;
     expect(await paths(manual())).toEqual(["logradouro", "bairro"]);
   });
-  test("fees by neighborhood still need the neighborhood", async () => {
+  test("a manual order to the saved pin needs no neighborhood with fees by neighborhood", async () => {
     await savePin();
-    await fees('[{"neighborhood":"Centro","fee_cents":500}]');
-    expect(await paths(manual())).toEqual(["bairro"]);
+    await fees('[{"neighborhood":"Centro","fee_cents":99900}]');
+    expect((await manual()).code).toStartWith("ORD-");
   });
   test("a first street keeps the pin, another street drops it, and the attendant can remove it", async () => {
     await savePin();
@@ -309,6 +436,7 @@ describe("orders and customers with a pin (FR-289, FR-290)", () => {
   test("the invoice of an order to an old pin asks for the address and never uses the new one", async () => {
     await savePin();
     const { id } = await manual();
+    await setFee(id, 0);
     await db`update public.customers set logradouro = 'Rua Nova', bairro = 'Norte', cep = '01001000',
              latitude = ${OTHER.latitude}, longitude = ${OTHER.longitude} where id = ${a.customerId}`;
     await db`update public.orders set status = 'confirmado' where id = ${id}`;

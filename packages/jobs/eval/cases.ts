@@ -471,13 +471,12 @@ export const CASES: readonly EvalCase[] = [
     },
   },
   {
-    name: "address by location: pin, short form, confirmation",
+    name: "address by location: pin, short form, no confirmation",
     addressMethod: "location",
     customer: [
       "1 marmita de frango grande, sem bebida, entrega, pago no pix",
       { pin: { latitude: -23.5505, longitude: -46.6333 } },
-      { details: { numero: "342", complemento: "apto 12", bairro: null } },
-      { tap: "Sim, está certo" },
+      { details: { numero: "342", complemento: "apto 12" } },
       "sim",
     ],
     expect: {
@@ -490,12 +489,11 @@ export const CASES: readonly EvalCase[] = [
     },
   },
   {
-    name: "address by location: the customer types the address and agrees in words",
+    name: "address by location: the customer types the address",
     addressMethod: "location",
     customer: [
       "1 marmita de frango grande, sem bebida, entrega, pago no pix",
       "não sei mandar localização. é rua das acácias 45, centro",
-      "isso mesmo",
       "sim",
     ],
     expect: {

@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   addressShapeCamel,
   addressShapeSnake,
+  centsSchema,
   optionalOf,
   paginationQuerySchema,
   phoneSchema,
@@ -127,6 +128,9 @@ export const setOrderPaymentMethodSchema = z.object({
   orderId: uuidSchema,
   paymentMethod: z.enum(PAYMENT_METHODS),
 });
+
+/** FR-292: staff set the delivery fee of an order to a map location. */
+export const setOrderDeliveryFeeSchema = z.object({ orderId: uuidSchema, deliveryFeeCents: centsSchema.max(100_000) });
 
 const reasonSchema = z.string().trim().max(500);
 

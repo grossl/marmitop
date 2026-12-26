@@ -50,8 +50,11 @@ async function takeAddressTap(tx: Tx, restaurantId: string, conversationId: stri
       await saveCart(tx, restaurantId, conversationId, cart, { ...cart.state, addressConfirmed: tap.key });
     return;
   }
+  // A new address that arrived with the tap is the answer to it, and stays known.
+  const same = cart.addressAskedKey === addressKey(cart.state.address, cart.state.location);
   await tx`
-    update public.ai_carts set address_asked_key = null, address_asked_at = null, address_confirmed_key = null
+    update public.ai_carts set address_asked_key = null, address_asked_at = null
+      ${same ? tx`, address_confirmed_key = null` : tx``}
     where id = ${cart.id} and restaurant_id = ${restaurantId}`;
 }
 

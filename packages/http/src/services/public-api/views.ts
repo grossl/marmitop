@@ -40,6 +40,8 @@ export interface ApiOrder {
   readonly notes: string | null;
   readonly subtotal_cents: number;
   readonly delivery_fee_cents: number;
+  /** ADR-053: staff have not set the fee yet; the total is the items only. */
+  readonly delivery_fee_pending: boolean;
   readonly total_cents: number;
   readonly source: OrderSourceCode;
   readonly conversation_id: string | null;
@@ -80,6 +82,7 @@ export interface ApiOrderRow {
   notes: string | null;
   subtotal_cents: number;
   delivery_fee_cents: number;
+  delivery_fee_pending: boolean;
   total_cents: number;
   source: OrderSourceCode;
   conversation_id: string | null;
@@ -94,7 +97,7 @@ export function apiOrderColumns(tx: Tx) {
     o.id, o.code, o.status, o.customer_id, o.fulfillment,
     o.cep, o.logradouro, o.numero, o.complemento, o.bairro, o.cidade, o.uf, o.codigo_municipio,
     o.latitude, o.longitude,
-    o.payment_method, o.change_for_cents, o.notes, o.subtotal_cents, o.delivery_fee_cents, o.total_cents,
+    o.payment_method, o.change_for_cents, o.notes, o.subtotal_cents, o.delivery_fee_cents, o.delivery_fee_pending, o.total_cents,
     o.source, o.conversation_id, o.created_at, o.delivered_at,
     coalesce((
       select json_agg(json_build_object(
@@ -129,6 +132,7 @@ export function toApiOrder(r: ApiOrderRow): ApiOrder {
     notes: r.notes,
     subtotal_cents: Number(r.subtotal_cents),
     delivery_fee_cents: Number(r.delivery_fee_cents),
+    delivery_fee_pending: r.delivery_fee_pending,
     total_cents: Number(r.total_cents),
     source: r.source,
     conversation_id: r.conversation_id,
