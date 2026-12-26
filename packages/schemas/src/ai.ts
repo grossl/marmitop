@@ -66,6 +66,8 @@ export const updateCartInputSchema = z
       })
       .strict()
       .nullable(),
+    /** FR-288: the customer agreed in words. The server checks that it asked. */
+    address_confirmed: z.boolean().nullable().optional(),
     customer_name: nullableText(120),
     payment_method: z.enum(PAYMENT_METHODS).nullable(),
     change: z
@@ -104,6 +106,6 @@ export const emptyToolInputSchema = z.object({}).strict();
 export const replyWithButtonsInputSchema = z
   .object({
     text: z.string().trim().min(1).max(1000),
-    buttons: z.enum(["fulfillment", "address", "payment", "change", "menu"]),
+    buttons: z.enum(["fulfillment", "address", "address_details", "payment", "change", "menu"]),
   })
   .strict();

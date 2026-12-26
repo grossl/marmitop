@@ -32,6 +32,9 @@ export interface ApiOrder {
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly codigo_municipio: string | null;
+  /** The map pin of the address (ADR-052): both or neither. */
+  readonly latitude: number | null;
+  readonly longitude: number | null;
   readonly payment_method: PaymentMethodCode | null;
   readonly change_for_cents: number | null;
   readonly notes: string | null;
@@ -70,6 +73,8 @@ export interface ApiOrderRow {
   cidade: string | null;
   uf: string | null;
   codigo_municipio: string | null;
+  latitude: number | null;
+  longitude: number | null;
   payment_method: PaymentMethodCode | null;
   change_for_cents: number | null;
   notes: string | null;
@@ -88,6 +93,7 @@ export function apiOrderColumns(tx: Tx) {
   return tx`
     o.id, o.code, o.status, o.customer_id, o.fulfillment,
     o.cep, o.logradouro, o.numero, o.complemento, o.bairro, o.cidade, o.uf, o.codigo_municipio,
+    o.latitude, o.longitude,
     o.payment_method, o.change_for_cents, o.notes, o.subtotal_cents, o.delivery_fee_cents, o.total_cents,
     o.source, o.conversation_id, o.created_at, o.delivered_at,
     coalesce((
@@ -116,6 +122,8 @@ export function toApiOrder(r: ApiOrderRow): ApiOrder {
     cidade: r.cidade,
     uf: r.uf,
     codigo_municipio: r.codigo_municipio,
+    latitude: r.latitude,
+    longitude: r.longitude,
     payment_method: r.payment_method,
     change_for_cents: r.change_for_cents === null ? null : Number(r.change_for_cents),
     notes: r.notes,
@@ -174,6 +182,9 @@ export interface ApiCustomer {
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly codigo_municipio: string | null;
+  /** The map pin of the address (ADR-052): both or neither. */
+  readonly latitude: number | null;
+  readonly longitude: number | null;
   readonly notes: string | null;
   readonly orders_count: number;
   readonly total_spent_cents: number;
@@ -194,6 +205,8 @@ export interface ApiCustomerRow {
   cidade: string | null;
   uf: string | null;
   codigo_municipio: string | null;
+  latitude: number | null;
+  longitude: number | null;
   notes: string | null;
   orders_count: number;
   total_spent_cents: number;
@@ -204,7 +217,7 @@ export interface ApiCustomerRow {
 export function apiCustomerColumns(tx: Tx) {
   return tx`
     c.id, c.name, c.phone, c.email, c.cpf_cnpj, c.cep, c.logradouro, c.numero, c.complemento, c.bairro,
-    c.cidade, c.uf, c.codigo_municipio, c.notes, c.created_at,
+    c.cidade, c.uf, c.codigo_municipio, c.latitude, c.longitude, c.notes, c.created_at,
     (select count(*)::int from public.orders o
       where o.restaurant_id = c.restaurant_id and o.customer_id = c.id and o.status <> 'cancelado') as orders_count,
     (select coalesce(sum(o.total_cents), 0)::bigint from public.orders o
@@ -227,6 +240,8 @@ export function toApiCustomer(r: ApiCustomerRow): ApiCustomer {
     cidade: r.cidade,
     uf: r.uf,
     codigo_municipio: r.codigo_municipio,
+    latitude: r.latitude,
+    longitude: r.longitude,
     notes: r.notes,
     orders_count: Number(r.orders_count),
     total_spent_cents: Number(r.total_spent_cents),

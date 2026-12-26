@@ -46,6 +46,7 @@ describe("saveOrderPreferencesSchema (FR-081, FR-082, FR-096, FR-240)", () => {
       timezone: "America/Sao_Paulo",
       autoConfirmMenuOrders: false,
       autoPrintOrders: false,
+    deliveryAddressMethod: "form" as const,
     });
     expect(saveOrderPreferencesSchema.parse({ ...prefs, autoConfirmMenuOrders: true }).autoConfirmMenuOrders).toBe(true);
     // covers FR-250

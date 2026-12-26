@@ -9,7 +9,7 @@
 // not send automatic messages: the caller runs `runInboundAutomation`
 // (services/whatsapp/automatic.ts) when `duplicate` is false.
 
-import type { CartAddress } from "@mt/core";
+import type { AddressAnswer } from "@mt/core";
 import type { Tx } from "@mt/db";
 
 import { emitEvent } from "../webhooks/emit";
@@ -21,8 +21,8 @@ export interface IngestInboundInput {
   readonly body: string;
   /** The id of the button or row the customer tapped (FR-264). */
   readonly replyId?: string | null;
-  /** The answers of the address form (FR-278). */
-  readonly formAnswers?: CartAddress | null;
+  /** The answers of an address form, or a map pin (FR-278, FR-286). */
+  readonly formAnswers?: AddressAnswer | null;
   /** The gateway message id. Replays of the same id are ignored. Null stores no id. */
   readonly externalId: string | null;
   /** Used only when the customer is new. Falls back to the phone. */

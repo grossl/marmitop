@@ -3,7 +3,7 @@
 // restaurant, and restaurant-scoped data whose foreign ids are 404. Domain rules (totals,
 // status machine, window) are the services' job and are covered by their integration tests.
 
-import { AppError, generateApiKey, type GeneratedApiKey } from "@mt/core";
+import { AppError, type GeneratedApiKey, generateApiKey } from "@mt/core";
 import {
   type ApiCustomer,
   type ApiKeyContext,
@@ -109,6 +109,8 @@ export class MemoryPublicApi {
       cidade: "São Paulo",
       uf: "SP",
       codigo_municipio: "3550308",
+      latitude: null,
+      longitude: null,
       notes: null,
       orders_count: 0,
       total_spent_cents: 0,
@@ -273,6 +275,8 @@ export class MemoryPublicApi {
             cidade: customer.value.cidade,
             uf: customer.value.uf,
             codigo_municipio: customer.value.codigo_municipio,
+            latitude: null,
+            longitude: null,
             payment_method: body.payment_method,
             change_for_cents: null,
             notes: typeof body.notes === "string" ? body.notes : null,

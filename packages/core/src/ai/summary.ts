@@ -1,6 +1,7 @@
 // The order summary the customer confirms (FR-186). Server-rendered: the model never writes it.
 
 import type { PaymentMethod } from "../fiscal";
+import { type GeoPoint, mapsUrl, PIN_LABEL } from "../location";
 import { formatBRL } from "../money";
 import type { Fulfillment } from "../order-status";
 import type { OrderTotal } from "../order-total";
@@ -17,6 +18,7 @@ export interface SummaryInput {
   readonly total: OrderTotal;
   readonly fulfillment: Fulfillment;
   readonly address: CartAddress;
+  readonly location?: GeoPoint | null;
   readonly payment: SummaryPayment | null;
 }
 
@@ -42,9 +44,15 @@ export function renderOrderSummary(input: SummaryInput): string {
     lines.push(`Taxa de entrega — ${formatBRL(input.total.deliveryFeeCents)}`);
   }
   lines.push(`*Total: ${formatBRL(input.total.totalCents)}*`);
-  lines.push(
-    input.fulfillment === "delivery" ? `Entrega: ${formatAddressLine(input.address)}` : "Retirada no restaurante",
-  );
+  if (input.fulfillment === "delivery") {
+    const location = input.location ?? null;
+    const address =
+      input.address.logradouro === null && location !== null
+        ? { ...input.address, logradouro: PIN_LABEL }
+        : input.address;
+    lines.push(`Entrega: ${formatAddressLine(address)}`);
+    if (location !== null) lines.push(`📍 ${mapsUrl(location)}`);
+  } else lines.push("Retirada no restaurante");
   if (input.payment !== null) lines.push(paymentLine(input.payment));
   lines.push("", "Posso confirmar o pedido?");
   return lines.join("\n");

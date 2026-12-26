@@ -35,6 +35,9 @@ export interface CustomerDto {
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly codigoMunicipio: string | null;
+  /** FR-291: the saved map pin. */
+  readonly latitude: number | null;
+  readonly longitude: number | null;
   readonly notes: string | null;
   readonly createdAt: string;
   readonly ordersCount: number;
@@ -55,6 +58,8 @@ interface CustomerRow {
   cidade: string | null;
   uf: string | null;
   codigo_municipio: string | null;
+  latitude: number | null;
+  longitude: number | null;
   notes: string | null;
   created_at: Date;
   orders_count: number;
@@ -76,6 +81,8 @@ function toDto(row: CustomerRow): CustomerDto {
     cidade: row.cidade,
     uf: row.uf,
     codigoMunicipio: row.codigo_municipio,
+    latitude: row.latitude,
+    longitude: row.longitude,
     notes: row.notes,
     createdAt: row.created_at.toISOString(),
     ordersCount: row.orders_count,
@@ -86,7 +93,7 @@ function toDto(row: CustomerRow): CustomerDto {
 /** The columns plus the two totals. `c` is the customers alias. */
 const SELECT_CUSTOMER = (tx: Tx) => tx`
   c.id, c.name, c.phone, c.email, c.cpf_cnpj, c.cep, c.logradouro, c.numero, c.complemento, c.bairro,
-  c.cidade, c.uf, c.codigo_municipio, c.notes, c.created_at,
+  c.cidade, c.uf, c.codigo_municipio, c.latitude, c.longitude, c.notes, c.created_at,
   (select count(*) from public.orders o
     where o.restaurant_id = c.restaurant_id and o.customer_id = c.id and o.status <> 'cancelado') as orders_count,
   (select coalesce(sum(o.total_cents), 0)::bigint from public.orders o
@@ -211,10 +218,16 @@ export async function updateCustomerInTx(
 ): Promise<CustomerDto> {
   const current = await loadCustomer(tx, ctx.restaurantId, input.customerId);
 
+  const { removeLocation, ...fields } = input;
   const patch: Record<string, string | null> = {};
   for (const [key, column] of Object.entries(COLUMN_OF)) {
-    const value = (input as Record<string, string | null | undefined>)[key];
+    const value = (fields as Record<string, string | null | undefined>)[key];
     if (value !== undefined) patch[column] = value;
+  }
+  // FR-290: the attendant removes the saved pin.
+  if (removeLocation === true) {
+    patch.latitude = null;
+    patch.longitude = null;
   }
   if (patch.name === null) {
     throw new AppError("validation_failed", "The name is required.", {

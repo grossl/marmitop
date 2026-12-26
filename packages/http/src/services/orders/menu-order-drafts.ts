@@ -193,13 +193,15 @@ async function insertDraft(tx: Tx, restaurantId: string, input: PublicOrder): Pr
 /** FR-233: fills an empty saved name (one equal to the phone) and empty address parts only. */
 async function fillCustomer(tx: Tx, restaurantId: string, customerId: string, input: PublicOrder): Promise<void> {
   const delivery = input.fulfillment === "delivery";
+  // A saved pin with no street is an address too (FR-290): its parts never mix with this one.
+  const pinned = tx`logradouro is null and latitude is not null`;
   await tx`
     update public.customers set
       name = case when name = phone then ${input.name} else name end,
-      logradouro = coalesce(logradouro, ${delivery ? (input.logradouro ?? null) : null}::text),
-      numero = coalesce(numero, ${delivery ? (input.numero ?? null) : null}::text),
-      complemento = coalesce(complemento, ${delivery ? (input.complemento ?? null) : null}::text),
-      bairro = coalesce(bairro, ${delivery ? (input.bairro ?? null) : null}::text)
+      logradouro = case when ${pinned} then logradouro else coalesce(logradouro, ${delivery ? (input.logradouro ?? null) : null}::text) end,
+      numero = case when ${pinned} then numero else coalesce(numero, ${delivery ? (input.numero ?? null) : null}::text) end,
+      complemento = case when ${pinned} then complemento else coalesce(complemento, ${delivery ? (input.complemento ?? null) : null}::text) end,
+      bairro = case when ${pinned} then bairro else coalesce(bairro, ${delivery ? (input.bairro ?? null) : null}::text) end
     where id = ${customerId} and restaurant_id = ${restaurantId}`;
 }
 

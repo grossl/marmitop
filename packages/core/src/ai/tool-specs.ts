@@ -7,6 +7,7 @@ import type { AssistantToolSpec } from "../ports/assistant-model";
 export const AI_TOOL_NAMES = [
   "search_menu",
   "update_cart",
+  "send_address_confirmation",
   "send_order_summary",
   "place_order",
   "reply_with_buttons",
@@ -69,6 +70,11 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
           required: ["logradouro", "numero", "bairro", "complemento"],
           additionalProperties: false,
         },
+        address_confirmed: {
+          type: ["boolean", "null"],
+          description:
+            "True when the customer's last message agrees in words with the address question. Null otherwise. A tap is already recorded.",
+        },
         customer_name: nullableString("The customer's name when they say it, or null. At most 120 characters."),
         payment_method: {
           anyOf: [{ type: "string", enum: ["pix", "dinheiro", "cartao_credito", "cartao_debito"] }, { type: "null" }],
@@ -90,9 +96,15 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
           additionalProperties: false,
         },
       },
-      required: ["items", "fulfillment", "address", "customer_name", "payment_method", "change"],
+      required: ["items", "fulfillment", "address", "address_confirmed", "customer_name", "payment_method", "change"],
       additionalProperties: false,
     },
+  },
+  {
+    name: "send_address_confirmation",
+    description:
+      "Ask the customer to confirm the delivery address. The system writes the message and its buttons. Call it when `missing` has `address_confirmation`, and end the turn with no text.",
+    inputSchema: noInput,
   },
   {
     name: "send_order_summary",
@@ -115,9 +127,9 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
         text: { type: "string", description: "Your message to the customer, from 1 to 1000 characters." },
         buttons: {
           type: "string",
-          enum: ["fulfillment", "address", "payment", "change", "menu"],
+          enum: ["fulfillment", "address", "address_details", "payment", "change", "menu"],
           description:
-            "fulfillment = Retirada or Entrega. address = a form with street, number, neighborhood, and complement. payment = the four payment methods. change = Sem troco. menu = a link to the online menu.",
+            "fulfillment = Retirada or Entrega. address = a form with street, number, neighborhood, and complement. address_details = a form with number and complement, after a map location. payment = the four payment methods. change = Sem troco. menu = a link to the online menu.",
         },
       },
       required: ["text", "buttons"],

@@ -17,17 +17,18 @@
 //                           ─ no form, or 404 on it ────────▶ the same text without the form, once (FR-279)
 
 import {
+  addressDetailsFormFor,
   addressFormFor,
   classifyOutboundSend,
   GatewayError,
   type MessageButtons,
-  nextMessageStatus,
   type MessageStatus,
+  nextMessageStatus,
   type SendResult,
   type WhatsAppGateway,
 } from "@mt/core";
-import type { GatewayConnection } from "@mt/http";
 import { QUEUES } from "@mt/db";
+import type { GatewayConnection } from "@mt/http";
 import { type OutboundMessageJob, outboundMessageJobSchema } from "@mt/schemas";
 
 import type { JobHandler, JobOutcome, Logger } from "../framework/types";
@@ -120,7 +121,8 @@ export function createOutboundMessageHandler(deps: OutboundHandlerDeps): JobHand
       let formId: string | undefined;
       if (message.interactive.kind === "form") {
         try {
-          formId = await gateway.ensureForm(addressFormFor(message.neighborhoods ?? []));
+          const formFor = message.interactive.form === "address_details" ? addressDetailsFormFor : addressFormFor;
+          formId = await gateway.ensureForm(formFor(message.neighborhoods ?? []));
         } catch (error) {
           // FR-279: no message left yet, so the text can go out whatever the error is.
           const code = error instanceof GatewayError ? error.failure.kind : "unknown";

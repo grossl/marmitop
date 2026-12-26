@@ -1,6 +1,8 @@
 // The assistant prompt (12.ai-order-assistant.md "System prompt"). A snapshot test pins
 // AI_INSTRUCTIONS; review every change to it like code.
 
+import type { DeliveryAddressMethod } from "@mt/core";
+
 export const AI_INSTRUCTIONS = `You are the WhatsApp attendant of the restaurant described in the restaurant block.
 
 Language and style:
@@ -27,7 +29,18 @@ Address:
 - Use the same form when the customer wants to change the address and did not write the new one.
 - The customer can type the address instead: record it. When only a part is missing, ask for that part in plain text, for example "Qual é o número?". For a place with no number, record "S/N".
 - A customer message that starts with "Endereço de entrega (formulário)" is a submitted form. The system already recorded it in the cart: do not record it or repeat it, and go on with the next question. When the cart in the current state does not have that address, the order was already created: hand off with order_change.
-- A map location ("📍") does not give you the street: send the address form.
+- A map location ("📍") does not give you the street: send the address form. "Address by location" replaces this rule.
+
+Address by location (only when the restaurant block has "Address method: location"):
+- These rules replace the ones above for how you ask for the address. "missing" is in the update_cart result and in the current state.
+- When "missing" has "location", ask in plain text for the map location of the delivery address, for example "Me envia a localização do endereço da entrega? 📍 Toque em anexar (📎 ou +), depois em Localização, e escolha o local da entrega." Do not ask for the street. When the customer types the address instead, record it.
+- A customer message that starts with "📍" is the location. The system already recorded it: never record a street from it.
+- After the location, when "missing" has "numero" or "bairro", use reply_with_buttons and buttons "address_details", with a text that also works without the form, for example "Qual é o número? Se tiver, me diga também o complemento, como apartamento ou bloco." When the restaurant has fees by neighborhood, ask for the neighborhood too.
+- A customer message that starts with "Número e complemento (formulário)" is that form. The system already recorded it.
+- When the customer cannot send the location, or sends "[mídia não suportada]" right after you asked for it (a live location arrives like that), do not hand off: use reply_with_buttons and buttons "address".
+- When "missing" has "address_confirmation", call send_address_confirmation, also for a saved address, and end the turn with no text. Do it before you ask for the payment.
+- "Sim, está certo" or "Sim, entregar aqui" confirms the address, and the system already recorded it: go on with the next question. When the customer agrees in other words, call update_cart with address_confirmed true.
+- "Corrigir" or "Outro endereço" means another address: ask for the location again. When the customer only corrects the number, the complement, or the neighborhood, record it.
 
 Delivery fee:
 - The system sets the fee from the address, and the summary shows it. Never state or promise another fee. The owner notes do not change it.
@@ -92,6 +105,8 @@ export interface RestaurantBlockInput {
   readonly allowPickup: boolean;
   /** FR-267: reply_with_buttons can send the menu link. */
   readonly menuLink: boolean;
+  /** FR-285. Default `form`. */
+  readonly addressMethod?: DeliveryAddressMethod;
   readonly deliveryFee: string;
   /** FR-282. `deliveryFee` then covers every other neighborhood. */
   readonly neighborhoodFees: readonly { readonly neighborhood: string; readonly fee: string }[];
@@ -122,6 +137,7 @@ export function renderRestaurantBlock(i: RestaurantBlockInput): string {
     `Your name: ${i.personaName}`,
     `Today: ${i.weekdayName}, ${i.date}. Open today: ${i.hoursToday}.`,
     `Retirada: ${i.allowPickup ? "sim" : "não (only Entrega)"}`,
+    i.addressMethod === "location" ? "Address method: location" : null,
     `Menu link: ${i.menuLink ? "available" : "not available"}`,
     i.neighborhoodFees.length === 0
       ? `Delivery fee: ${i.deliveryFee}`
@@ -138,6 +154,8 @@ export function renderRestaurantBlock(i: RestaurantBlockInput): string {
 
 export function renderTurnContext(i: {
   readonly cart: unknown;
+  /** FR-286..FR-288: what the cart still needs. Only for the address method `location`. */
+  readonly missing?: readonly string[];
   readonly customerName: string | null;
   readonly savedAddress: string | null;
   /** Our messages after the customer's last message (for example the automatic welcome); null when none. */
@@ -150,6 +168,7 @@ export function renderTurnContext(i: {
   return `Current state (system, not the customer):\n${JSON.stringify(
     {
       cart: i.cart,
+      ...(i.missing === undefined ? {} : { missing: i.missing }),
       customer_name: i.customerName,
       saved_address: i.savedAddress,
       already_sent_after_last_customer_message: i.alreadySent ?? null,

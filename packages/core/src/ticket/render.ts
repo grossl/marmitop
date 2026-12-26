@@ -4,6 +4,7 @@
 // agent renders the claimed job, then `encodeEscPos` turns the lines into bytes.
 // A double-size line holds half the columns.
 
+import { type GeoPoint, mapsUrl, PIN_LABEL } from "../location";
 import { formatBRL } from "../money";
 import { PAYMENT_LABELS } from "../payment-labels";
 
@@ -12,6 +13,8 @@ export interface TicketLine {
   readonly align?: "left" | "center" | "right";
   readonly bold?: boolean;
   readonly size?: "normal" | "double";
+  /** Prints this text as a QR code instead of `text` (FR-291). */
+  readonly qr?: string;
 }
 
 export type TicketPaymentMethod = "pix" | "dinheiro" | "cartao_credito" | "cartao_debito";
@@ -44,6 +47,8 @@ export interface OrderTicketInput {
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly cep: string | null;
+  /** The map pin of a delivery order (FR-291). */
+  readonly location?: GeoPoint | null;
   /** Null for an AI order (FR-188): "A definir". */
   readonly paymentMethod: TicketPaymentMethod | null;
   readonly changeForCents: number | null;
@@ -172,12 +177,17 @@ export function renderOrderTicket(input: OrderTicketInput, columns: number = TIC
   if (input.fulfillment === "delivery") {
     lines.push(rule("-"));
     lines.push({ text: "ENDEREÇO", bold: true });
-    const street = [input.logradouro, input.numero].filter(Boolean).join(", ");
+    const location = input.location ?? null;
+    const street = [input.logradouro || (location ? PIN_LABEL : null), input.numero].filter(Boolean).join(", ");
     if (street) lines.push(...plain(input.complemento ? `${street} - ${input.complemento}` : street));
     const city = [input.cidade, input.uf].filter(Boolean).join("/");
     const area = [input.bairro, city].filter(Boolean).join(" - ");
     if (area) lines.push(...plain(area));
     if (input.cep) lines.push({ text: `CEP ${input.cep.replace(/^(\d{5})(\d{3})$/, "$1-$2")}` });
+    if (location) {
+      lines.push({ text: "Aponte a câmera para abrir o mapa:", align: "center" });
+      lines.push({ text: "", align: "center", qr: mapsUrl(location) });
+    }
   }
 
   lines.push(rule("-"));

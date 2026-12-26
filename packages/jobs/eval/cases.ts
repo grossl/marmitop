@@ -1,9 +1,14 @@
 // Golden pt-BR conversations for eval:ai (FR-199). Graded on state, not wording.
 
-import type { CartAddress } from "@mt/core";
+import type { AddressDetails, CartAddress, DeliveryAddressMethod, GeoPoint } from "@mt/core";
 
-/** A typed message, a tap on the newest button with this title, or a submitted address form. */
-export type CustomerTurn = string | { readonly tap: string } | { readonly form: CartAddress };
+/** A typed message, a tap on the newest button with this title, a submitted address form, a map pin, or its short form. */
+export type CustomerTurn =
+  | string
+  | { readonly tap: string }
+  | { readonly form: CartAddress }
+  | { readonly pin: GeoPoint }
+  | { readonly details: AddressDetails };
 type Payment = "pix" | "dinheiro" | "cartao_credito" | "cartao_debito";
 
 export interface EvalCheck {
@@ -13,6 +18,8 @@ export interface EvalCheck {
     readonly items: readonly { readonly name: string; readonly size: string | null; readonly qty: number }[];
     readonly bairro?: string;
     readonly numero?: string;
+    /** FR-289. */
+    readonly pin?: GeoPoint;
     readonly deliveryFeeCents?: number;
     /** Default pix. */
     readonly payment?: Payment;
@@ -40,6 +47,8 @@ export interface EvalCase {
   readonly fees?: readonly { readonly neighborhood: string; readonly fee_cents: number }[];
   /** The customer has this saved address. */
   readonly savedAddress?: CartAddress;
+  /** FR-285. Default `form`. */
+  readonly addressMethod?: DeliveryAddressMethod;
   /** Restaurant settings that differ from the eval seed. */
   readonly settings?: { readonly allowPickup?: boolean; readonly closedToday?: boolean };
   /**
@@ -459,6 +468,43 @@ export const CASES: readonly EvalCase[] = [
         items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
       },
       noForm: true,
+    },
+  },
+  {
+    name: "address by location: pin, short form, confirmation",
+    addressMethod: "location",
+    customer: [
+      "1 marmita de frango grande, sem bebida, entrega, pago no pix",
+      { pin: { latitude: -23.5505, longitude: -46.6333 } },
+      { details: { numero: "342", complemento: "apto 12", bairro: null } },
+      { tap: "Sim, está certo" },
+      "sim",
+    ],
+    expect: {
+      order: {
+        fulfillment: "delivery",
+        numero: "342",
+        pin: { latitude: -23.5505, longitude: -46.6333 },
+        items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
+      },
+    },
+  },
+  {
+    name: "address by location: the customer types the address and agrees in words",
+    addressMethod: "location",
+    customer: [
+      "1 marmita de frango grande, sem bebida, entrega, pago no pix",
+      "não sei mandar localização. é rua das acácias 45, centro",
+      "isso mesmo",
+      "sim",
+    ],
+    expect: {
+      order: {
+        fulfillment: "delivery",
+        bairro: "Centro",
+        numero: "45",
+        items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }],
+      },
     },
   },
   {

@@ -1,5 +1,6 @@
 "use client";
 
+import { mapsUrl, toGeoPoint } from "@mt/core/location";
 import type { CustomerDto, CustomerOrderSummary } from "@mt/http";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -17,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@mt/ui/lib/utils";
 
 import { createCustomerAction, updateCustomerAction } from "@/app/(app)/contacts/actions";
+import { MapLink } from "@/components/map-link";
 import {
   addressLine,
   formatBRL,
@@ -26,6 +28,12 @@ import {
   ORDER_STATUS_STYLES,
   paymentLabel,
 } from "@/components/messaging-format";
+
+/** FR-291: the map link of the saved pin. */
+const savedPin = (c: CustomerDto): string | null => {
+  const point = toGeoPoint(c.latitude, c.longitude);
+  return point === null ? null : mapsUrl(point);
+};
 
 // ─── Customer form (create and edit; FR-045, FR-046, ADR-016) ────────────────
 
@@ -65,12 +73,14 @@ function CustomerFormDialog({
   onSaved: () => void;
 }) {
   const [form, setForm] = useState<FormState>(() => formFrom(customer));
+  const [removeLocation, setRemoveLocation] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, start] = useTransition();
 
   useEffect(() => {
     if (open) {
       setForm(formFrom(customer));
+      setRemoveLocation(false);
       setErrors({});
     }
   }, [open, customer]);
@@ -81,7 +91,7 @@ function CustomerFormDialog({
   const submit = () =>
     start(async () => {
       const result = customer
-        ? await updateCustomerAction({ customerId: customer.id, ...form })
+        ? await updateCustomerAction({ customerId: customer.id, ...form, removeLocation })
         : await createCustomerAction(form);
       if (!result.ok) {
         setErrors(result.error.fieldErrors ?? {});
@@ -122,6 +132,18 @@ function CustomerFormDialog({
             {field("uf", "UF", { maxLength: 2 })}
             {field("codigoMunicipio", "Cód. município (IBGE)", { inputMode: "numeric", maxLength: 7 })}
           </div>
+          {customer && savedPin(customer) && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-sm sm:col-span-2">
+              {removeLocation ? (
+                <span className="text-muted-foreground">A localização será removida ao salvar.</span>
+              ) : (
+                <MapLink url={savedPin(customer)} />
+              )}
+              <Button type="button" variant="ghost" size="sm" onClick={() => setRemoveLocation((v) => !v)}>
+                {removeLocation ? "Desfazer" : "Remover localização"}
+              </Button>
+            </div>
+          )}
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="customer-notes">Observações</Label>
             <Textarea id="customer-notes" value={form.notes} onChange={set("notes")} maxLength={1000} rows={3} />
@@ -155,6 +177,7 @@ function ContactSheet({
   onEdit: () => void;
 }) {
   const address = addressLine(contact);
+  const pin = savedPin(contact);
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-md flex flex-col gap-0 p-0">
@@ -190,10 +213,13 @@ function ContactSheet({
               {contact.cpfCnpj}
             </div>
           )}
-          {address && (
-            <div className="flex items-center gap-2 text-sm text-foreground">
-              <MapPin className="w-4 h-4 text-muted-foreground shrink-0" aria-hidden="true" />
-              {address}
+          {(address || pin) && (
+            <div className="flex items-start gap-2 text-sm text-foreground">
+              <MapPin className="mt-0.5 w-4 h-4 text-muted-foreground shrink-0" aria-hidden="true" />
+              <div className="min-w-0 space-y-0.5">
+                {address && <p>{address}</p>}
+                <MapLink url={pin} />
+              </div>
             </div>
           )}
           <div className="flex items-center gap-2 text-sm text-foreground">

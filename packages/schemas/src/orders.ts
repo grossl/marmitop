@@ -81,7 +81,7 @@ export function assertDeliveryAddress(input: {
   return details;
 }
 
-/** `createOrder` Server Action. The form always carries the address, so delivery is checked here. */
+/** `createOrder` Server Action. The service checks the delivery address: a saved map pin needs no street (FR-289). */
 export const createOrderActionSchema = z
   .object({
     customerId: uuidSchema,
@@ -93,11 +93,6 @@ export const createOrderActionSchema = z
     notes: orderNotes,
     source: z.enum(DASHBOARD_ORDER_SOURCES),
     conversationId: optionalOf(uuidSchema),
-  })
-  .superRefine((v, ctx) => {
-    for (const d of assertDeliveryAddress(v)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [d.path], message: d.message, params: { code: d.code } });
-    }
   })
   .transform((v) => ({ ...v, changeForCents: changeFor(v, v.changeForCents) }));
 

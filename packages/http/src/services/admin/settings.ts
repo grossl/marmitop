@@ -3,7 +3,7 @@
 // Settings (FR-080..FR-084, FR-096, 06.api-spec.md Appendix A). Admin only.
 // `saveProfile` lives in ../restaurant-profile.ts and is reused here.
 
-import { AppError, type NeighborhoodFee, toNeighborhoodFees } from "@mt/core";
+import { type DeliveryAddressMethod, AppError, type NeighborhoodFee, toNeighborhoodFees } from "@mt/core";
 import type { Tx } from "@mt/db";
 import {
   AUTOMATIC_MESSAGE_KINDS,
@@ -30,6 +30,8 @@ export interface OrderPreferences {
   readonly autoConfirmMenuOrders: boolean;
   /** FR-250, ADR-038. */
   readonly autoPrintOrders: boolean;
+  /** FR-285, ADR-052. */
+  readonly deliveryAddressMethod: DeliveryAddressMethod;
 }
 
 export interface BusinessHoursDay {
@@ -69,6 +71,7 @@ const DEFAULT_PREFERENCES: OrderPreferences = {
   timezone: DEFAULT_TIMEZONE,
   autoConfirmMenuOrders: false,
   autoPrintOrders: false,
+  deliveryAddressMethod: "form",
 };
 
 const hhmm = (t: string) => t.slice(0, 5);
@@ -84,10 +87,11 @@ async function readPreferences(tx: Tx, restaurantId: string): Promise<OrderPrefe
       timezone: string;
       auto_confirm_menu_orders: boolean;
       auto_print_orders: boolean;
+      delivery_address_method: DeliveryAddressMethod;
     }[]
   >`
     select auto_accept, allow_pickup, show_delivery_estimate, delivery_estimate_minutes, delivery_fee_cents, timezone,
-      auto_confirm_menu_orders, auto_print_orders
+      auto_confirm_menu_orders, auto_print_orders, delivery_address_method
     from public.restaurant_settings where restaurant_id = ${restaurantId}
   `;
   return row === undefined
@@ -101,6 +105,7 @@ async function readPreferences(tx: Tx, restaurantId: string): Promise<OrderPrefe
         timezone: row.timezone,
         autoConfirmMenuOrders: row.auto_confirm_menu_orders,
         autoPrintOrders: row.auto_print_orders,
+        deliveryAddressMethod: row.delivery_address_method,
       };
 }
 
@@ -180,10 +185,10 @@ export const saveOrderPreferences = defineService({
     const [row] = await tx<{ restaurant_id: string }[]>`
       insert into public.restaurant_settings
         (restaurant_id, auto_accept, allow_pickup, show_delivery_estimate, delivery_fee_cents,
-         delivery_estimate_minutes, timezone, auto_confirm_menu_orders, auto_print_orders)
+         delivery_estimate_minutes, timezone, auto_confirm_menu_orders, auto_print_orders, delivery_address_method)
       values (${ctx.restaurantId}, ${input.autoAccept}, ${input.pickupEnabled}, ${input.showDeliveryEstimate},
               ${input.deliveryFeeCents}, ${input.deliveryEstimateMinutes}, ${input.timezone}, ${input.autoConfirmMenuOrders},
-              ${input.autoPrintOrders})
+              ${input.autoPrintOrders}, ${input.deliveryAddressMethod})
       on conflict (restaurant_id) do update set
         auto_accept = excluded.auto_accept,
         allow_pickup = excluded.allow_pickup,
@@ -192,7 +197,8 @@ export const saveOrderPreferences = defineService({
         delivery_estimate_minutes = excluded.delivery_estimate_minutes,
         timezone = excluded.timezone,
         auto_confirm_menu_orders = excluded.auto_confirm_menu_orders,
-        auto_print_orders = excluded.auto_print_orders
+        auto_print_orders = excluded.auto_print_orders,
+        delivery_address_method = excluded.delivery_address_method
       returning restaurant_id
     `;
     if (row === undefined) throw new AppError("forbidden", "Your role cannot perform this action.");
@@ -205,6 +211,7 @@ export const saveOrderPreferences = defineService({
       timezone: input.timezone,
       autoConfirmMenuOrders: input.autoConfirmMenuOrders,
       autoPrintOrders: input.autoPrintOrders,
+      deliveryAddressMethod: input.deliveryAddressMethod,
     };
   },
 });

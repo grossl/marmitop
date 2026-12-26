@@ -50,6 +50,8 @@ export const saveOrderPreferencesSchema = z.object({
   autoConfirmMenuOrders: z.boolean().default(false),
   /** FR-250, ADR-038. */
   autoPrintOrders: z.boolean().default(false),
+  /** FR-285, ADR-052. */
+  deliveryAddressMethod: z.enum(["form", "location"]).default("form"),
 });
 
 /** `saveDeliveryFees` (FR-280, ADR-050): the whole list. */

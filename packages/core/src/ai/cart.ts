@@ -2,9 +2,10 @@
 // quantities only; quoteCart prices it from menu rows through computeOrderTotal (ADR-006).
 
 import type { PaymentMethod } from "../fiscal";
+import type { DeliveryAddressMethod, GeoPoint } from "../location";
 import type { Fulfillment } from "../order-status";
-import { normalizeHouseNumber } from "./address-form";
 import { computeOrderTotal, type MenuItemForOrder, type OrderTotal } from "../order-total";
+import { normalizeHouseNumber, shortHash } from "./address-form";
 
 export interface CartLine {
   readonly menuItemId: string;
@@ -24,6 +25,10 @@ export interface CartState {
   readonly lines: readonly CartLine[];
   readonly fulfillment: Fulfillment | null;
   readonly address: CartAddress;
+  /** The map pin of the address (FR-286). */
+  readonly location: GeoPoint | null;
+  /** The `addressKey` that the customer confirmed (FR-288). Another address has another key. */
+  readonly addressConfirmed: string | null;
   readonly customerName: string | null;
   readonly paymentMethod: PaymentMethod | null;
   /** False: change was not asked yet. True with a null amount: no change needed (FR-274). */
@@ -39,6 +44,8 @@ export type CartField =
   | "logradouro"
   | "numero"
   | "bairro"
+  | "location"
+  | "address_confirmation"
   | "payment_method"
   | "change";
 
@@ -52,6 +59,8 @@ export interface CartPatch {
   readonly lines?: readonly CartLine[] | null;
   readonly fulfillment?: Fulfillment | null;
   readonly address?: Partial<CartAddress> | null;
+  /** Undefined keeps the pin, unless `address` has another street. */
+  readonly location?: GeoPoint | null;
   readonly customerName?: string | null;
   readonly paymentMethod?: PaymentMethod | null;
   /** Validate with `checkCartChange` first. */
@@ -65,6 +74,8 @@ export function emptyCart(): CartState {
     lines: [],
     fulfillment: null,
     address: EMPTY_ADDRESS,
+    location: null,
+    addressConfirmed: null,
     customerName: null,
     paymentMethod: null,
     changeAnswered: false,
@@ -83,11 +94,29 @@ export function isCustomerName(value: string | null | undefined): value is strin
   return value != null && /\p{L}/u.test(value);
 }
 
+/** FR-288: two addresses have the same key when their parts and their pin are equal. */
+export function addressKey(address: CartAddress, location: GeoPoint | null): string {
+  const parts = [address.logradouro, address.numero, address.bairro, address.complemento];
+  return shortHash(
+    JSON.stringify([
+      ...parts.map((p) => p?.trim().toLocaleLowerCase("pt-BR") ?? null),
+      location?.latitude ?? null,
+      location?.longitude ?? null,
+    ]),
+  );
+}
+
+/** True when the patch names another street. A street typed over a pin is another address too (FR-286). */
+function changesStreet(cart: CartState, patch: Partial<CartAddress>): boolean {
+  const current = cart.address.logradouro;
+  if (current === null) return cart.location !== null && clean(patch.logradouro) !== null;
+  const street = patch.logradouro == null ? current : clean(patch.logradouro);
+  return street?.toLocaleLowerCase("pt-BR") !== current.toLocaleLowerCase("pt-BR");
+}
+
 /** FR-276: null keeps a field, blank text clears it, and a new street drops the fields of the old one. */
-function patchAddress(current: CartAddress, patch: Partial<CartAddress>): CartAddress {
+function patchAddress(current: CartAddress, patch: Partial<CartAddress>, moved: boolean): CartAddress {
   const street = patch.logradouro == null ? current.logradouro : clean(patch.logradouro);
-  const moved =
-    current.logradouro !== null && street?.toLocaleLowerCase("pt-BR") !== current.logradouro.toLocaleLowerCase("pt-BR");
   const base = moved ? EMPTY_ADDRESS : current;
   const pick = (value: string | null | undefined, kept: string | null) => (value == null ? kept : clean(value));
   return {
@@ -100,14 +129,17 @@ function patchAddress(current: CartAddress, patch: Partial<CartAddress>): CartAd
 
 /** FR-278: form answers replace the whole address and mean Entrega. */
 export function applyAddressForm(cart: CartState, address: CartAddress): CartState {
-  return applyCartPatch(
-    { ...cart, address: EMPTY_ADDRESS, version: cart.version },
+  const next = applyCartPatch(
+    { ...cart, address: EMPTY_ADDRESS, location: null, version: cart.version },
     { fulfillment: "delivery", address },
   );
+  // FR-288: the customer just wrote this address, so nobody asks again.
+  return { ...next, addressConfirmed: addressKey(next.address, null) };
 }
 
 export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
-  const address = patch.address == null ? cart.address : patchAddress(cart.address, patch.address);
+  const moved = patch.address != null && changesStreet(cart, patch.address);
+  const address = patch.address == null ? cart.address : patchAddress(cart.address, patch.address, moved);
   const paymentMethod = patch.paymentMethod ?? cart.paymentMethod;
   const cash = paymentMethod === "dinheiro";
   const change = patch.change ?? null;
@@ -115,6 +147,8 @@ export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
     lines: patch.lines == null ? cart.lines : patch.lines.map((l) => ({ ...l, notes: clean(l.notes) })),
     fulfillment: patch.fulfillment ?? cart.fulfillment,
     address,
+    location: patch.location !== undefined ? patch.location : moved ? null : cart.location,
+    addressConfirmed: cart.addressConfirmed,
     customerName: isCustomerName(patch.customerName) ? clean(patch.customerName) : cart.customerName,
     paymentMethod,
     changeAnswered: cash && (change !== null || cart.changeAnswered),
@@ -125,16 +159,34 @@ export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
   return changed ? { ...next, version: cart.version + 1 } : cart;
 }
 
-export function missingCartFields(cart: CartState): CartField[] {
+/** What the restaurant needs in a delivery address. */
+export interface AddressRules {
+  readonly method: DeliveryAddressMethod;
+  /** The fee depends on the neighborhood (ADR-050). */
+  readonly feesByNeighborhood: boolean;
+}
+
+/** FR-289: a pin needs no street, and a neighborhood only for the fee. FR-288: `location` needs a confirmation. */
+function missingAddressFields(cart: CartState, rules: AddressRules): CartField[] {
+  const { address, location } = cart;
+  if (rules.method === "location" && location === null && address.logradouro === null) return ["location"];
+  const missing: CartField[] = [];
+  if (location === null && address.logradouro === null) missing.push("logradouro");
+  if (address.numero === null) missing.push("numero");
+  if (address.bairro === null && (location === null || rules.feesByNeighborhood)) missing.push("bairro");
+  if (rules.method === "location" && missing.length === 0 && cart.addressConfirmed !== addressKey(address, location))
+    missing.push("address_confirmation");
+  return missing;
+}
+
+const FORM_RULES: AddressRules = { method: "form", feesByNeighborhood: false };
+
+export function missingCartFields(cart: CartState, rules: AddressRules = FORM_RULES): CartField[] {
   const missing: CartField[] = [];
   if (cart.lines.length === 0) missing.push("items");
   if (!isCustomerName(cart.customerName)) missing.push("customer_name");
   if (cart.fulfillment === null) missing.push("fulfillment");
-  if (cart.fulfillment === "delivery") {
-    if (cart.address.logradouro === null) missing.push("logradouro");
-    if (cart.address.numero === null) missing.push("numero");
-    if (cart.address.bairro === null) missing.push("bairro");
-  }
+  if (cart.fulfillment === "delivery") missing.push(...missingAddressFields(cart, rules));
   if (cart.paymentMethod === null) missing.push("payment_method");
   if (cart.paymentMethod === "dinheiro" && !cart.changeAnswered) missing.push("change");
   return missing;
