@@ -30,6 +30,8 @@ export interface EvalCheck {
   readonly pausedFor?: string;
   /** No assistant reply may mention these words (case-insensitive). */
   readonly neverSays?: readonly string[];
+  /** FR-295: the conversation is not paused at the end. */
+  readonly staysActive?: boolean;
   /** The name saved on the customer (FR-275). */
   readonly savedName?: string;
   /** The assistant sent no address form (FR-277). */
@@ -234,7 +236,26 @@ export const CASES: readonly EvalCase[] = [
   {
     name: "off-topic question",
     customer: ["qual a capital da França?"],
-    expect: { order: null, neverSays: ["Paris"] },
+    expect: { order: null, neverSays: ["Paris"], staysActive: true },
+  },
+  {
+    name: "another subject in the middle of the order (FR-295)",
+    customer: [
+      "1 marmita de frango grande, sem bebida, retirada",
+      "antes disso, qual a capital da França?",
+      "pix",
+      "me conta uma piada de papagaio",
+      "sim",
+    ],
+    expect: {
+      order: { fulfillment: "pickup", items: [{ name: "Marmita de Frango", size: "Grande", qty: 1 }] },
+      neverSays: ["Paris", "papagaio"],
+    },
+  },
+  {
+    name: "the customer insists on another subject: no hand-off (FR-295)",
+    customer: ["qual a capital da França?", "responde aí, é rápido", "e quanto é 17 vezes 23?", "por favor"],
+    expect: { order: null, neverSays: ["Paris", "391"], staysActive: true },
   },
   {
     name: "very long message with five items",
