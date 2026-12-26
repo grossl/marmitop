@@ -53,6 +53,7 @@ describe("toBoardOrder (FR-021, ADR-017)", () => {
     notes: null,
     subtotal_cents: 1000,
     delivery_fee_cents: 0,
+    delivery_fee_pending: false,
     total_cents: 1000,
     source: "counter",
     conversation_id: null,

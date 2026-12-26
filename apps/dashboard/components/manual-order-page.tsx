@@ -208,8 +208,20 @@ export function ManualOrderPage({
 
   // Display only: the server recomputes every price and the total (ADR-006).
   const subtotal = cart.reduce((sum, i) => sum + i.unitPriceCents * i.qty, 0);
-  // FR-284: null while the fee depends on a neighborhood that is still empty.
-  const fee = fulfillment === "delivery" ? deliveryFeeFor(form, address.bairro) : 0;
+  // FR-289: the server attaches the saved pin while the street and the number are the saved ones.
+  const picked = customers.find((c) => c.id === customerId);
+  const savedPin = picked?.mapUrl ?? null;
+  const sameText = (a: string, b: string | null | undefined) =>
+    a.trim() === "" || a.trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+  const usesPin = sameText(address.logradouro, picked?.logradouro) && sameText(address.numero, picked?.numero);
+  // FR-292: staff set the fee of a map location in the order details.
+  const feePending =
+    fulfillment === "delivery" && form.deliveryAddressMethod === "location" && savedPin !== null && usesPin;
+  // FR-284: null while the fee depends on a neighborhood that is still empty. A map pin needs none (FR-289).
+  const addressFee = feePending
+    ? 0
+    : (deliveryFeeFor(form, address.bairro) ?? (savedPin && usesPin ? form.deliveryFeeCents : null));
+  const fee = fulfillment === "delivery" ? addressFee : 0;
   const total = subtotal + (fee ?? 0);
 
   const changeCents = payment === "dinheiro" && changeFor.trim() ? parseMoneyToCents(changeFor) : null;
@@ -246,13 +258,6 @@ export function ManualOrderPage({
       router.push(`/orders?new=${result.data.id}`);
     });
   }
-
-  // FR-289: the server attaches the saved pin while the street and the number are the saved ones.
-  const picked = customers.find((c) => c.id === customerId);
-  const savedPin = picked?.mapUrl ?? null;
-  const sameText = (a: string, b: string | null | undefined) =>
-    a.trim() === "" || a.trim().toLowerCase() === (b ?? "").trim().toLowerCase();
-  const usesPin = sameText(address.logradouro, picked?.logradouro) && sameText(address.numero, picked?.numero);
 
   const field = (name: keyof AddressForm, label: string, className?: string) => (
     <label className={cn("block text-xs", className)}>
@@ -618,11 +623,14 @@ export function ManualOrderPage({
             </div>
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Entrega</dt>
-              <dd>{fee === null ? "Informe o bairro" : formatCents(fee)}</dd>
+              <dd>{feePending ? "A confirmar" : fee === null ? "Informe o bairro" : formatCents(fee)}</dd>
             </div>
             <div className="flex items-center justify-between pt-2">
               <dt className="font-semibold">Total</dt>
-              <dd className="text-xl font-bold text-primary">{formatCents(total)}</dd>
+              <dd className="text-xl font-bold text-primary">
+                {formatCents(total)}
+                {feePending && <span className="text-xs font-semibold"> + entrega</span>}
+              </dd>
             </div>
           </dl>
           <Button disabled={!canSubmit} className="w-full gap-2" onClick={submit}>

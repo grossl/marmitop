@@ -1,5 +1,6 @@
 // The order summary the customer confirms (FR-186). Server-rendered: the model never writes it.
 
+import { FEE_PENDING_LABEL } from "../delivery-fee";
 import type { PaymentMethod } from "../fiscal";
 import { type GeoPoint, mapsUrl, PIN_LABEL } from "../location";
 import { formatBRL } from "../money";
@@ -19,6 +20,8 @@ export interface SummaryInput {
   readonly fulfillment: Fulfillment;
   readonly address: CartAddress;
   readonly location?: GeoPoint | null;
+  /** FR-292: staff set the fee later, and `total` holds the items only. */
+  readonly feePending?: boolean;
   readonly payment: SummaryPayment | null;
 }
 
@@ -40,10 +43,12 @@ export function renderOrderSummary(input: SummaryInput): string {
     lines.push(`${it.qty}x ${name} — ${formatBRL(it.lineTotalCents)}`);
     if (it.notes) lines.push(`   obs: ${it.notes}`);
   }
-  if (input.fulfillment === "delivery" && input.total.deliveryFeeCents > 0) {
+  const feePending = input.fulfillment === "delivery" && input.feePending === true;
+  if (feePending) lines.push(`Taxa de entrega — ${FEE_PENDING_LABEL}`);
+  else if (input.fulfillment === "delivery" && input.total.deliveryFeeCents > 0) {
     lines.push(`Taxa de entrega — ${formatBRL(input.total.deliveryFeeCents)}`);
   }
-  lines.push(`*Total: ${formatBRL(input.total.totalCents)}*`);
+  lines.push(`*Total: ${formatBRL(input.total.totalCents)}${feePending ? " + taxa de entrega" : ""}*`);
   if (input.fulfillment === "delivery") {
     const location = input.location ?? null;
     const address =

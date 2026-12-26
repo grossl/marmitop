@@ -119,21 +119,24 @@ export function addressFormFor(neighborhoods: readonly string[]): GatewayForm {
   };
 }
 
-/** FR-287: what a map pin does not tell. It asks for the neighborhood only when the fee depends on it. */
-export function addressDetailsFormFor(neighborhoods: readonly string[]): GatewayForm {
-  const base = "Marmitop: número e complemento";
-  const field = (name: string) => ADDRESS_FORM.definition.fields.filter((f) => f.name === name);
-  const options = neighborhoodOptions(neighborhoods);
-  const district = neighborhoods.length === 0 ? [] : options === null ? field(DISTRICT) : listFields(options);
-  return {
-    name: neighborhoods.length === 0 ? base : options === null ? `${base} (bairro)` : listName(base, options),
-    definition: {
-      title: "Número e complemento",
-      submit: "Enviar",
-      fields: [...field(NUMBER), ...field(EXTRA), ...district],
-    },
-  };
-}
+/** FR-287: what a map pin does not tell. Both answers are optional, and it asks for nothing else. */
+export const ADDRESS_DETAILS_FORM: GatewayForm = {
+  name: "Marmitop: número e complemento (opcionais)",
+  definition: {
+    title: "Número e complemento",
+    submit: "Enviar",
+    fields: [
+      { name: NUMBER, label: "Número", type: "short_text", required: false, helper: "Deixe em branco se não tiver" },
+      {
+        name: EXTRA,
+        label: "Complemento",
+        type: "short_text",
+        required: false,
+        helper: "Apto, bloco ou ponto de referência",
+      },
+    ],
+  },
+};
 
 /** A picked option as text: "vila-nova" → "Vila Nova". The ingest puts the saved name back when it knows it. */
 function pickedNeighborhood(id: string | null): string | null {
@@ -207,23 +210,21 @@ export function addressFormBody(address: CartAddress): string {
     .join("\n");
 }
 
-/** The answers of the short form (FR-287). Null for any other content. */
-export function addressDetailsOf(content: unknown): Omit<CartAddress, "logradouro"> | null {
+/** The answers of the short form (FR-287). A blank number means that there is none. Null for any other content. */
+export function addressDetailsOf(content: unknown): Pick<CartAddress, "numero" | "complemento"> | null {
   const raw = formAnswersOf(content);
-  if (raw === null || STREET in raw || !(NUMBER in raw)) return null;
+  if (raw === null || STREET in raw || !(NUMBER in raw || EXTRA in raw)) return null;
   return {
-    numero: normalizeHouseNumber(answer(raw, NUMBER, 20)),
+    numero: normalizeHouseNumber(answer(raw, NUMBER, 20)) ?? "S/N",
     complemento: answer(raw, EXTRA, 80),
-    bairro: districtOf(raw),
   };
 }
 
-export function addressDetailsBody(details: Omit<CartAddress, "logradouro">): string {
+export function addressDetailsBody(details: Pick<CartAddress, "numero" | "complemento">): string {
   return [
     "Número e complemento (formulário)",
     `Número: ${details.numero ?? "-"}`,
     details.complemento === null ? null : `Complemento: ${details.complemento}`,
-    details.bairro === null ? null : `Bairro: ${details.bairro}`,
   ]
     .filter((l): l is string => l !== null)
     .join("\n");

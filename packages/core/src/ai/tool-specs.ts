@@ -103,7 +103,7 @@ export const AI_TOOL_SPECS: readonly AssistantToolSpec[] = [
   {
     name: "send_address_confirmation",
     description:
-      "Ask the customer to confirm the delivery address. The system writes the message and its buttons. Call it when `missing` has `address_confirmation`, and end the turn with no text.",
+      "Ask the customer to confirm the delivery address of an earlier order. The system writes the message and its buttons. Call it when `missing` has `address_confirmation`, and end the turn with no text.",
     inputSchema: noInput,
   },
   {

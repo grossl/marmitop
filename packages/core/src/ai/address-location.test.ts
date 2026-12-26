@@ -1,19 +1,21 @@
-// covers FR-286, FR-287, FR-288, FR-289, FR-291
+// covers FR-286, FR-287, FR-288, FR-289, FR-291, FR-292, FR-293
 import { describe, expect, test } from "bun:test";
 
+import { isFeePending } from "../delivery-fee";
 import { mapsUrl, toGeoPoint } from "../location";
+import { formatBRL } from "../money";
 import { encodeEscPos, renderOrderTicket } from "../ticket";
 import { mapUatisMessage } from "../uatis-mapping";
-import { addressDetailsFormFor, addressDetailsOf } from "./address-form";
+import { ADDRESS_DETAILS_FORM, addressDetailsOf } from "./address-form";
 import { addressQuestion, applyAddressAnswer, parseAddressTap } from "./address-location";
 import { type AddressRules, addressKey, applyCartPatch, type CartState, emptyCart, missingCartFields } from "./cart";
 import { renderOrderSummary } from "./summary";
 
 const PIN = { latitude: -23.5505, longitude: -46.6333 };
-const RULES: AddressRules = { method: "location", feesByNeighborhood: false };
+const RULES: AddressRules = { method: "location" };
 const pin = (cart: CartState = emptyCart()) => applyAddressAnswer(cart, { kind: "location", ...PIN }, "location");
-const details = (cart: CartState, bairro: string | null = null) =>
-  applyAddressAnswer(cart, { kind: "details", numero: "342", complemento: "apto 12", bairro }, "location");
+const details = (cart: CartState) =>
+  applyAddressAnswer(cart, { kind: "details", numero: "342", complemento: "apto 12" }, "location");
 const addressMissing = (cart: CartState, rules = RULES) =>
   missingCartFields(cart, rules).filter((f) => !["items", "customer_name", "payment_method"].includes(f));
 const inbound = (content: unknown) =>
@@ -79,22 +81,22 @@ describe("a pin in the cart (FR-286)", () => {
 
 describe("what is missing (FR-288, FR-289)", () => {
   const delivery = applyCartPatch(emptyCart(), { fulfillment: "delivery" });
-  test("location, then number, then the confirmation", () => {
+  test("location, then number, and no question about a place just sent", () => {
     expect(addressMissing(delivery)).toEqual(["location"]);
     expect(addressMissing(pin())).toEqual(["numero"]);
     const cart = details(pin());
-    expect(addressMissing(cart)).toEqual(["address_confirmation"]);
-    expect(addressMissing({ ...cart, addressConfirmed: addressKey(cart.address, cart.location) })).toEqual([]);
+    expect(addressMissing(cart)).toEqual([]);
+    expect(addressMissing(applyCartPatch(cart, { address: { numero: "9" } }))).toEqual([]);
   });
-  test("the neighborhood only when the fee depends on it", () => {
-    const rules = { ...RULES, feesByNeighborhood: true };
-    expect(addressMissing(details(pin()), rules)).toEqual(["bairro"]);
-    expect(addressMissing(details(pin(), "Centro"), rules)).toEqual(["address_confirmation"]);
-  });
-  test("a changed number needs a new confirmation", () => {
-    const cart = details(pin());
-    const confirmed = { ...cart, addressConfirmed: addressKey(cart.address, cart.location) };
-    expect(addressMissing(applyCartPatch(confirmed, { address: { numero: "9" } }))).toEqual(["address_confirmation"]);
+  test("a saved address needs the confirmation, also with another number, until the customer agrees", () => {
+    const saved = applyCartPatch(delivery, { location: PIN, address: { numero: "342" } });
+    expect(addressMissing(saved)).toEqual(["address_confirmation"]);
+    expect(addressMissing(applyCartPatch(saved, { address: { numero: "9" } }))).toEqual(["address_confirmation"]);
+    const agreed = { ...saved, addressConfirmed: addressKey(saved.address, PIN) };
+    expect(addressMissing(agreed)).toEqual([]);
+    expect(addressMissing(applyCartPatch(agreed, { address: { numero: "9" } }))).toEqual([]);
+    expect(addressMissing(pin(saved))).toEqual(["numero"]);
+    expect(addressMissing(details(pin(saved)))).toEqual([]);
   });
   test("a submitted full form counts as confirmed", () => {
     const form = { logradouro: "Rua B", numero: "2", bairro: "Centro", complemento: null };
@@ -130,25 +132,31 @@ describe("the address question (FR-288)", () => {
 });
 
 describe("the short form (FR-287)", () => {
-  const names = (n: readonly string[]) => addressDetailsFormFor(n).definition.fields.map((f) => f.name);
-  test("asks for the neighborhood only with fees by neighborhood", () => {
-    expect(names([])).toEqual(["mt_numero", "mt_complemento"]);
-    expect(names(["Centro"])).toEqual(["mt_numero", "mt_complemento", "mt_bairro_lista", "mt_bairro"]);
-    expect(names(["x".repeat(31)])).toEqual(["mt_numero", "mt_complemento", "mt_bairro"]);
+  const { fields } = ADDRESS_DETAILS_FORM.definition;
+  test("asks only for the number and the complement, and both are optional", () => {
+    expect(fields.map((f) => [f.name, f.required])).toEqual([
+      ["mt_numero", false],
+      ["mt_complemento", false],
+    ]);
+    for (const f of fields) {
+      expect(f.label.length).toBeLessThanOrEqual(20);
+      expect(f.helper?.length).toBeLessThanOrEqual(80);
+    }
   });
-  test("different fields have different form names, and labels fit", () => {
-    const forms = [[], ["Centro"], ["Sul"], ["x".repeat(31)]].map(addressDetailsFormFor);
-    expect(new Set(forms.map((f) => f.name)).size).toBe(4);
-    for (const f of forms) for (const field of f.definition.fields) expect(field.label.length).toBeLessThanOrEqual(20);
-  });
-  test("its reply is not a full address", () => {
-    const m = inbound(formReply({ mt_numero: "sem número", mt_complemento: "", mt_bairro_lista: "centro" }));
+  test("a blank number means no number, so the assistant does not ask again", () => {
+    const m = inbound(formReply({ mt_numero: "", mt_complemento: "" }));
     expect(m.addressForm).toBeUndefined();
     expect(m).toMatchObject({
       contentType: "form",
       replyId: "mt:address_details",
-      addressDetails: { numero: "S/N", complemento: null, bairro: "Centro" },
+      addressDetails: { numero: "S/N", complemento: null },
     });
+    const cart = applyAddressAnswer(pin(), { kind: "details", ...m.addressDetails! }, "location");
+    expect(addressMissing(cart)).toEqual([]);
+  });
+  test("one answer is enough, and another form is not this one", () => {
+    expect(addressDetailsOf(formReply({ mt_complemento: "casa 2" }))).toEqual({ numero: "S/N", complemento: "casa 2" });
+    expect(addressDetailsOf(formReply({ mt_numero: "342" }))).toEqual({ numero: "342", complemento: null });
     expect(addressDetailsOf(formReply({ mt_rua: "Rua A", mt_numero: "1" }))).toBeNull();
     expect(addressDetailsOf(formReply({ other: "1" }))).toBeNull();
   });
@@ -165,6 +173,27 @@ describe("summary and ticket (FR-291)", () => {
       payment: null,
     });
     expect(body).toContain(`Entrega: Localização no mapa, 342, apto 12\n📍 ${mapsUrl(PIN)}`);
+  });
+  test("a pending fee reads A confirmar, and the total does not promise the fee", () => {
+    const input = {
+      total: { items: [], subtotalCents: 2000, deliveryFeeCents: 0, totalCents: 2000 },
+      fulfillment: "delivery" as const,
+      address: cart.address,
+      location: cart.location,
+      payment: null,
+    };
+    expect(renderOrderSummary({ ...input, feePending: true })).toContain(
+      `Taxa de entrega — A confirmar\n*Total: ${formatBRL(2000)} + taxa de entrega*`,
+    );
+    expect(renderOrderSummary(input)).not.toContain("confirmar\n");
+    expect(renderOrderSummary({ ...input, fulfillment: "pickup", feePending: true })).not.toContain("A confirmar");
+  });
+  test("only a pin in the method `location` has a pending fee", () => {
+    expect([isFeePending("location", PIN), isFeePending("location", null), isFeePending("form", PIN)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
   test("the ticket prints the link as a QR code with the right data length", () => {
     const lines = renderOrderTicket({
@@ -183,13 +212,16 @@ describe("summary and ticket (FR-291)", () => {
       uf: null,
       cep: null,
       location: PIN,
-      paymentMethod: "pix",
-      changeForCents: null,
+      paymentMethod: "dinheiro",
+      changeForCents: 5000,
       subtotalCents: 0,
       deliveryFeeCents: 0,
+      deliveryFeePending: true,
       totalCents: 0,
     });
     expect(lines.map((l) => l.text)).toContain("Localização no mapa, 342 - apto 12");
+    expect(lines.map((l) => l.text).find((t) => t.startsWith("Taxa de entrega"))).toEndWith(" A confirmar");
+    expect(lines.map((l) => l.text)).toContain("Troco para R$ 50,00");
     const qr = lines.find((l) => l.qr !== undefined);
     expect(qr?.qr).toBe(mapsUrl(PIN));
     const bytes = [...encodeEscPos([qr!])];

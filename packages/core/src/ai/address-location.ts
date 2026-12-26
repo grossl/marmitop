@@ -9,7 +9,6 @@ import { formatAddressLine } from "./summary";
 export interface AddressDetails {
   readonly numero: string | null;
   readonly complemento: string | null;
-  readonly bairro: string | null;
 }
 
 /** `messages.form_answers`. A full address has no `kind`, as migration 0039 stored it. */
@@ -32,7 +31,8 @@ export function applyAddressAnswer(cart: CartState, answer: AddressAnswer, metho
       { ...cart, address: NO_ADDRESS, location: null },
       { fulfillment: "delivery", location },
     );
-    return { ...next, addressConfirmed: null };
+    // FR-288: the customer just sent this place, so nobody asks about it.
+    return { ...next, addressConfirmed: addressKey(next.address, location) };
   }
   if (cart.location === null && cart.address.logradouro === null) return cart;
   return applyCartPatch(cart, {
@@ -40,7 +40,6 @@ export function applyAddressAnswer(cart: CartState, answer: AddressAnswer, metho
       numero: answer.numero,
       // Blank text clears a field, and null keeps it (FR-276). The form always asks for the complement.
       complemento: answer.complemento ?? "",
-      bairro: answer.bairro,
     },
   });
 }
@@ -64,7 +63,7 @@ export interface AddressQuestion {
   readonly interactive: MessageButtons;
 }
 
-/** FR-288. The server writes it, as it writes the summary. `saved`: the address comes from the customer record. */
+/** FR-288. The server writes it, as it writes the summary. `saved`: the address equals the customer record. */
 export function addressQuestion(cart: CartState, saved: boolean): AddressQuestion {
   const { address, location } = cart;
   const key = addressKey(address, location);

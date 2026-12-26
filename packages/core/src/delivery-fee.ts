@@ -1,6 +1,8 @@
 // The delivery fee of an address (ADR-050, FR-281). Pure. The one rule for the assistant, the online
 // menu, manual orders, and the public API. Browser code imports it from `@mt/core/delivery-fee`.
 
+import type { DeliveryAddressMethod, GeoPoint } from "./location";
+
 export interface NeighborhoodFee {
   readonly neighborhood: string;
   readonly feeCents: number;
@@ -34,6 +36,14 @@ export function findNeighborhood(
 export function deliveryFeeFor(fees: DeliveryFees, neighborhood: string | null | undefined): number | null {
   if (fees.deliveryFees.length > 0 && !neighborhood?.trim()) return null;
   return findNeighborhood(fees.deliveryFees, neighborhood)?.feeCents ?? fees.deliveryFeeCents;
+}
+
+/** What the customer and the ticket read while staff have not set the fee (ADR-053). */
+export const FEE_PENDING_LABEL = "A confirmar";
+
+/** FR-292: staff set the fee of a map location. A typed address keeps the fee by neighborhood. */
+export function isFeePending(method: DeliveryAddressMethod, location: GeoPoint | null): boolean {
+  return method === "location" && location !== null;
 }
 
 /** `restaurant_settings.delivery_fees`. A malformed row is dropped. */

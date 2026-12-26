@@ -48,6 +48,8 @@ export interface BoardOrder {
   readonly notes: string | null;
   readonly subtotalCents: number;
   readonly deliveryFeeCents: number;
+  /** FR-292: staff have not set the fee yet; the total is the items only. */
+  readonly deliveryFeePending: boolean;
   readonly totalCents: number;
   readonly source: OrderSourceCode;
   readonly conversationId: string | null;
@@ -134,6 +136,7 @@ export interface OrderRowForView {
   readonly notes: string | null;
   readonly subtotal_cents: number;
   readonly delivery_fee_cents: number;
+  readonly delivery_fee_pending: boolean;
   readonly total_cents: number;
   readonly source: OrderSourceCode;
   readonly conversation_id: string | null;
@@ -176,6 +179,7 @@ export function toBoardOrder(r: OrderRowForView): BoardOrder {
     notes: r.notes,
     subtotalCents: r.subtotal_cents,
     deliveryFeeCents: r.delivery_fee_cents,
+    deliveryFeePending: r.delivery_fee_pending,
     totalCents: r.total_cents,
     source: r.source,
     conversationId: r.conversation_id,
@@ -197,7 +201,7 @@ export function orderViewColumns(tx: Tx) {
   c.name as customer_name, c.phone as customer_phone,
   o.cep, o.logradouro, o.numero, o.complemento, o.bairro, o.cidade, o.uf, o.latitude, o.longitude,
   o.payment_method, o.change_for_cents, o.notes,
-  o.subtotal_cents, o.delivery_fee_cents, o.total_cents,
+  o.subtotal_cents, o.delivery_fee_cents, o.delivery_fee_pending, o.total_cents,
   o.source, o.conversation_id, o.created_at, o.delivered_at, o.cancelled_at, o.cancel_reason, o.paid_at, (o.ai_run_id is not null) as from_ai,
   (
     select oi.status from public.order_invoices oi

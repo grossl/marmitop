@@ -56,6 +56,7 @@ import {
   formatTime,
   initials,
   sourceLabel,
+  parseMoneyToCents,
 } from "@/components/orders-format";
 import { MapLink } from "@/components/map-link";
 import {
@@ -63,6 +64,7 @@ import {
   changeOrderStatusAction,
   getOrderAction,
   markOrderPaidAction,
+  setOrderDeliveryFeeAction,
   setOrderPaymentMethodAction,
   unmarkOrderPaidAction,
 } from "@/app/(app)/orders/actions";
@@ -277,6 +279,9 @@ function OrderCard({
         </div>
         <span className="text-sm font-bold text-foreground">{formatCents(order.totalCents)}</span>
       </div>
+      {order.deliveryFeePending && (
+        <p className="text-right text-xs font-semibold text-amber-600 dark:text-amber-300">Frete a confirmar</p>
+      )}
     </div>
   );
 }
@@ -452,6 +457,69 @@ function PaymentSection({
   );
 }
 
+/** FR-292: staff set the delivery fee of an order to a map location. */
+function DeliveryFeeForm({ order, onChanged }: { order: BoardOrder; onChanged: () => void }) {
+  const [value, setValue] = useState(
+    order.deliveryFeePending ? "" : (order.deliveryFeeCents / 100).toFixed(2).replace(".", ","),
+  );
+  const [busy, setBusy] = useState(false);
+  const cents = parseMoneyToCents(value);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (cents === null) return;
+    setBusy(true);
+    const result = await setOrderDeliveryFeeAction({ orderId: order.id, deliveryFeeCents: cents });
+    setBusy(false);
+    if (!result.ok) {
+      const details = result.error.fieldErrors;
+      toast.error(details ? Object.values(details).join(" ") : result.error.message);
+      return;
+    }
+    toast.success(`Taxa de entrega definida. Total: ${formatCents(result.data.totalCents)}.`);
+    if (result.data.changeCleared)
+      toast.warning("O troco informado não cobre o novo total. Combine o troco com o cliente.");
+    onChanged();
+  }
+
+  return (
+    <form onSubmit={(e) => void save(e)} className="border-t pt-3">
+      <div className="flex items-center justify-between gap-3">
+        <label
+          htmlFor="order-delivery-fee"
+          className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+        >
+          Taxa de entrega (R$)
+        </label>
+        <div className="flex items-center gap-2">
+          <Input
+            id="order-delivery-fee"
+            inputMode="decimal"
+            placeholder="0,00"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            aria-invalid={value.trim() !== "" && cents === null}
+            className="h-8 w-24 text-right"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant={order.deliveryFeePending ? "default" : "outline"}
+            disabled={busy || cents === null}
+          >
+            {order.deliveryFeePending ? "Definir taxa" : "Alterar"}
+          </Button>
+        </div>
+      </div>
+      {order.deliveryFeePending && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          O cliente recebeu a taxa como &quot;A confirmar&quot;. Informe o valor a ele na conversa.
+        </p>
+      )}
+    </form>
+  );
+}
+
 /** FR-188: an order from the AI assistant has no method until staff pick one. */
 function PaymentMethodPicker({ orderId, onChanged }: { orderId: string; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -573,9 +641,12 @@ export function OrderDetailDialog({
               <dt className="text-muted-foreground">Subtotal</dt>
               <dd className="text-right">{formatCents(order.subtotalCents)}</dd>
               <dt className="text-muted-foreground">Entrega</dt>
-              <dd className="text-right">{formatCents(order.deliveryFeeCents)}</dd>
+              <dd className="text-right">{order.deliveryFeePending ? "A confirmar" : formatCents(order.deliveryFeeCents)}</dd>
               <dt className="font-semibold">Total</dt>
-              <dd className="text-right font-semibold">{formatCents(order.totalCents)}</dd>
+              <dd className="text-right font-semibold">
+                {formatCents(order.totalCents)}
+                {order.deliveryFeePending && " + entrega"}
+              </dd>
               <dt className="text-muted-foreground">Pagamento</dt>
               <dd className="text-right">
                 {paymentLabel(order.paymentMethod)}
@@ -601,6 +672,13 @@ export function OrderDetailDialog({
                 </>
               )}
             </dl>
+            {order.fulfillment === "delivery" && (order.deliveryFeePending || order.mapUrl) && order.status !== "cancelado" && (
+              <DeliveryFeeForm
+                key={`${order.id}:${order.deliveryFeePending}:${order.deliveryFeeCents}`}
+                order={order}
+                onChanged={reload}
+              />
+            )}
             <div className="border-t pt-3">
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Histórico</p>
               {loading && !view ? (

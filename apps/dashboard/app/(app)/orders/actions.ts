@@ -7,6 +7,7 @@ import {
   getOrderKpis,
   listOrders,
   markOrderPaid,
+  setOrderDeliveryFee,
   setOrderPaymentMethod,
   unmarkOrderPaid,
 } from "@mt/http";
@@ -17,6 +18,7 @@ import {
   getOrderKpisSchema,
   listOrdersActionSchema,
   orderPaymentSchema,
+  setOrderDeliveryFeeSchema,
   setOrderPaymentMethodSchema,
 } from "@mt/schemas";
 import { revalidatePath } from "next/cache";
@@ -86,6 +88,18 @@ export const setOrderPaymentMethodAction = memberAction(
   { name: "orders.setPaymentMethod", input: setOrderPaymentMethodSchema },
   async ({ deps, ctx, input }) => {
     const result = await setOrderPaymentMethod(deps, ctx, input);
+    revalidatePath("/orders");
+    revalidatePath("/finance");
+    return result;
+  },
+);
+
+// Delivery fee of an order to a map location (FR-292, ADR-053).
+
+export const setOrderDeliveryFeeAction = memberAction(
+  { name: "orders.setDeliveryFee", input: setOrderDeliveryFeeSchema },
+  async ({ deps, ctx, input }) => {
+    const result = await setOrderDeliveryFee(deps, ctx, input);
     revalidatePath("/orders");
     revalidatePath("/finance");
     return result;

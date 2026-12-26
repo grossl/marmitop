@@ -4,7 +4,7 @@
 // products offered today and the restaurant's order settings. The server
 // still re-checks all of it in `createOrder` (ADR-006).
 
-import { type NeighborhoodFee, weekdayInTimezone } from "@mt/core";
+import { type DeliveryAddressMethod, type NeighborhoodFee, weekdayInTimezone } from "@mt/core";
 import { z } from "zod";
 
 import { defineService } from "../../service";
@@ -30,6 +30,8 @@ export interface OrderFormData {
   readonly allowPickup: boolean;
   readonly deliveryFeeCents: number;
   readonly deliveryFees: readonly NeighborhoodFee[];
+  /** FR-292: with `location`, an order to a saved map pin starts with a pending fee. */
+  readonly deliveryAddressMethod: DeliveryAddressMethod;
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly codigoMunicipio: string | null;
@@ -68,6 +70,7 @@ export const getOrderFormData = defineService({
       allowPickup: settings.allowPickup,
       deliveryFeeCents: settings.deliveryFeeCents,
       deliveryFees: settings.deliveryFees,
+      deliveryAddressMethod: settings.deliveryAddressMethod,
       cidade: settings.cidade,
       uf: settings.uf,
       codigoMunicipio: settings.codigoMunicipio,
