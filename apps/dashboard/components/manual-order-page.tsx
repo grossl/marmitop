@@ -10,6 +10,7 @@ import { Badge } from "@mt/ui/components/badge";
 import { cn } from "@mt/ui/lib/utils";
 import { deliveryFeeFor } from "@mt/core/delivery-fee";
 import type { FormProduct, OrderFormData, PickerCustomer } from "@mt/http";
+import { MapLink } from "@/components/map-link";
 import { PAYMENT_LABELS, formatCents, parseMoneyToCents } from "@/components/orders-format";
 import {
   createOrderAction,
@@ -245,6 +246,13 @@ export function ManualOrderPage({
       router.push(`/orders?new=${result.data.id}`);
     });
   }
+
+  // FR-289: the server attaches the saved pin while the street and the number are the saved ones.
+  const picked = customers.find((c) => c.id === customerId);
+  const savedPin = picked?.mapUrl ?? null;
+  const sameText = (a: string, b: string | null | undefined) =>
+    a.trim() === "" || a.trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+  const usesPin = sameText(address.logradouro, picked?.logradouro) && sameText(address.numero, picked?.numero);
 
   const field = (name: keyof AddressForm, label: string, className?: string) => (
     <label className={cn("block text-xs", className)}>
@@ -483,6 +491,14 @@ export function ManualOrderPage({
                   </option>
                 ))}
               </datalist>
+              {savedPin && (
+                <p className="col-span-6 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                  <MapLink url={savedPin} />
+                  {usesPin
+                    ? "O pedido vai com a localização salva do cliente."
+                    : "Rua ou número diferente do salvo: o pedido vai sem a localização."}
+                </p>
+              )}
               {field("cidade", "Cidade", "col-span-3")}
               {field("uf", "UF", "col-span-1")}
               {field("cep", "CEP", "col-span-2")}

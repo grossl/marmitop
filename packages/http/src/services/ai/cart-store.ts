@@ -1,7 +1,7 @@
 // ai_carts access (12.ai-order-assistant.md "Cart lifetime"). The cart stores ids and
 // quantities only, never prices (ADR-006).
 
-import { AI_CART_ABANDON_MS, AI_SUMMARY_TTL_MS, type CartState, emptyCart, isCustomerName } from "@mt/core";
+import { AI_CART_ABANDON_MS, AI_SUMMARY_TTL_MS, type CartState, emptyCart, isCustomerName, toGeoPoint } from "@mt/core";
 import type { PaymentMethod, Tx } from "@mt/db";
 
 export interface StoredCart {
@@ -12,6 +12,9 @@ export interface StoredCart {
   readonly summaryVersion: number | null;
   readonly summarySentAt: Date | null;
   readonly orderId: string | null;
+  /** The address the customer was asked to confirm, and when (FR-288). */
+  readonly addressAskedKey: string | null;
+  readonly addressAskedAt: Date | null;
 }
 
 interface Row {
@@ -24,6 +27,11 @@ interface Row {
   numero: string | null;
   complemento: string | null;
   bairro: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  address_asked_key: string | null;
+  address_asked_at: Date | null;
+  address_confirmed_key: string | null;
   payment_method: PaymentMethod | null;
   change_answered: boolean;
   change_for_cents: number | null;
@@ -42,6 +50,8 @@ const toStored = (r: Row): StoredCart => ({
   summaryVersion: r.summary_version,
   summarySentAt: r.summary_sent_at,
   orderId: r.order_id,
+  addressAskedKey: r.address_asked_key,
+  addressAskedAt: r.address_asked_at,
   state: {
     lines: r.items.map((i) => ({
       menuItemId: i.menu_item_id,
@@ -51,6 +61,8 @@ const toStored = (r: Row): StoredCart => ({
     })),
     fulfillment: r.fulfillment,
     address: { logradouro: r.logradouro, numero: r.numero, bairro: r.bairro, complemento: r.complemento },
+    location: toGeoPoint(r.latitude, r.longitude),
+    addressConfirmed: r.address_confirmed_key,
     customerName: r.customer_name,
     paymentMethod: r.payment_method,
     changeAnswered: r.change_answered,
@@ -67,6 +79,8 @@ const NEW_CART: StoredCart = {
   summaryVersion: null,
   summarySentAt: null,
   orderId: null,
+  addressAskedKey: null,
+  addressAskedAt: null,
 };
 
 // Cart lifetime runs on ONE clock, the database's: the trigger stamps `updated_at` with now(),
@@ -94,6 +108,7 @@ export async function loadCart(tx: Tx, restaurantId: string, conversationId: str
 async function readCart(tx: Tx, restaurantId: string, conversationId: string): Promise<StoredCart> {
   const [r] = await tx<(Row & { expired: boolean })[]>`
     select id, status, items, fulfillment, customer_name, logradouro, numero, complemento, bairro,
+      latitude, longitude, address_asked_key, address_asked_at, address_confirmed_key,
       payment_method, change_answered, change_for_cents, version, summary_message_id, summary_version, summary_sent_at, order_id, updated_at,
       (status = 'open' and updated_at < now() - make_interval(secs => ${ABANDON_AFTER_SECONDS}::double precision)) as expired
     from public.ai_carts
@@ -126,9 +141,11 @@ export async function saveCart(
   if (cart.id === null || cart.status !== "open") {
     const [row] = await tx<{ id: string }[]>`
       insert into public.ai_carts (restaurant_id, conversation_id, items, fulfillment, customer_name,
-        logradouro, numero, complemento, bairro, payment_method, change_answered, change_for_cents, version)
+        logradouro, numero, complemento, bairro, latitude, longitude, address_confirmed_key,
+        payment_method, change_answered, change_for_cents, version)
       values (${restaurantId}, ${conversationId}, ${items}::text::jsonb, ${state.fulfillment}, ${state.customerName},
         ${state.address.logradouro}, ${state.address.numero}, ${state.address.complemento}, ${state.address.bairro},
+        ${state.location?.latitude ?? null}, ${state.location?.longitude ?? null}, ${state.addressConfirmed},
         ${state.paymentMethod}, ${state.changeAnswered}, ${state.changeForCents}, ${state.version})
       returning id
     `;
@@ -140,6 +157,8 @@ export async function saveCart(
       customer_name = ${state.customerName},
       logradouro = ${state.address.logradouro}, numero = ${state.address.numero},
       complemento = ${state.address.complemento}, bairro = ${state.address.bairro},
+      latitude = ${state.location?.latitude ?? null}, longitude = ${state.location?.longitude ?? null},
+      address_confirmed_key = ${state.addressConfirmed},
       payment_method = ${state.paymentMethod}, change_answered = ${state.changeAnswered},
       change_for_cents = ${state.changeForCents}, version = ${state.version}
     where id = ${cart.id} and restaurant_id = ${restaurantId}

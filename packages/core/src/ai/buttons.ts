@@ -15,9 +15,12 @@ export type MessageButtons =
   | { readonly kind: "list"; readonly button: string; readonly rows: readonly MessageButton[] }
   | { readonly kind: "link"; readonly link: { readonly title: string; readonly url: string } }
   /** FR-277. The send job finds the form at backend-uatis; `button` opens it. */
-  | { readonly kind: "form"; readonly form: "address"; readonly button: string };
+  | { readonly kind: "form"; readonly form: AddressFormKind; readonly button: string };
 
-export type ButtonSet = "fulfillment" | "address" | "payment" | "change";
+/** The full address, or what a map pin does not tell (FR-287). */
+export type AddressFormKind = "address" | "address_details";
+
+export type ButtonSet = "fulfillment" | AddressFormKind | "payment" | "change";
 
 /** WhatsApp's body limit for a message with reply buttons. */
 export const BUTTONS_BODY_MAX = 1024;
@@ -49,6 +52,7 @@ const SETS: Readonly<Record<ButtonSet, MessageButtons>> = {
     ],
   },
   address: { kind: "form", form: "address", button: "Informar endereço" },
+  address_details: { kind: "form", form: "address_details", button: "Informar número" },
   payment: {
     kind: "list",
     button: "Escolher",

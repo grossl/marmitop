@@ -17,6 +17,8 @@ import {
   decideTurnStart,
   formatBRL,
   historyToMessages,
+  missingCartFields,
+  PIN_LABEL,
   parseConfirmId,
   splitTrailingAssistant,
   weekdayInTimezone,
@@ -27,10 +29,10 @@ import type { AiTurnJob } from "@mt/schemas";
 import { toDbContext } from "../../context";
 import type { ServiceDeps } from "../../deps";
 import { recordUsage } from "../billing/usage";
-import { loadOrderSettings } from "../orders/order-settings";
+import { addressRules, loadOrderSettings } from "../orders/order-settings";
 import { loadAutomationSettings } from "../whatsapp/automatic";
 import { systemCtx } from "../whatsapp/connection";
-import { takeAddressForm } from "./address-form";
+import { takeAddressAnswers } from "./address-form";
 import { loadCart } from "./cart-store";
 import { confirmByTap } from "./confirm-tap";
 import { loadTodayMenu } from "./menu";
@@ -90,9 +92,16 @@ async function buildRequest(
 ): Promise<TurnRequest | null> {
   const now = deps.clock.now();
   const [customer] = await t<
-    { name: string; phone: string; logradouro: string | null; numero: string | null; bairro: string | null }[]
+    {
+      name: string;
+      phone: string;
+      logradouro: string | null;
+      numero: string | null;
+      bairro: string | null;
+      latitude: number | null;
+    }[]
   >`
-    select cu.name, cu.phone, cu.logradouro, cu.numero, cu.bairro
+    select cu.name, cu.phone, cu.logradouro, cu.numero, cu.bairro, cu.latitude
     from public.conversations c
     join public.customers cu on cu.restaurant_id = c.restaurant_id and cu.id = c.customer_id
     where c.id = ${job.conversationId} and c.restaurant_id = ${job.restaurantId}
@@ -162,6 +171,7 @@ async function buildRequest(
       weekdayName: WEEKDAYS[weekday] ?? "",
       hoursToday: today?.enabled ? `${today.opensAt.slice(0, 5)}–${today.closesAt.slice(0, 5)}` : "fechado",
       allowPickup: order.allowPickup,
+      addressMethod: order.deliveryAddressMethod,
       menuLink: (await loadMenuLink(t, deps, job.restaurantId)) !== null,
       deliveryFee: formatBRL(order.deliveryFeeCents),
       neighborhoodFees: order.deliveryFees.map((f) => ({ neighborhood: f.neighborhood, fee: formatBRL(f.feeCents) })),
@@ -181,10 +191,15 @@ async function buildRequest(
     messages,
     turnContext: renderTurnContext({
       cart: cart.id === null || cart.status !== "open" ? null : cart.state,
+      // FR-286..FR-288: a pin, a form, or a tap changed the cart with no tool call, so no result shows what is missing.
+      ...(order.deliveryAddressMethod === "location" && cart.id !== null && cart.status === "open"
+        ? { missing: missingCartFields(cart.state, addressRules(order)) }
+        : {}),
       customerName: customer.name === customer.phone ? null : customer.name,
-      savedAddress: customer.logradouro
-        ? [customer.logradouro, customer.numero, customer.bairro].filter(Boolean).join(", ")
-        : null,
+      savedAddress:
+        customer.logradouro || (customer.latitude !== null && order.deliveryAddressMethod === "location")
+          ? [customer.logradouro ?? PIN_LABEL, customer.numero, customer.bairro].filter(Boolean).join(", ")
+          : null,
       alreadySent: trailingAssistantText,
       firstReply: (prior?.n ?? 0) === 0,
       confirmTapFailed,
@@ -258,7 +273,7 @@ async function start(deps: ServiceDeps, job: AiTurnJob): Promise<Started | AiTur
     }
 
     // FR-278: before the tap check, so an address sent after the summary makes the old Confirmar out of date.
-    await takeAddressForm(t, job.restaurantId, job.conversationId);
+    await takeAddressAnswers(t, job.restaurantId, job.conversationId);
     const [trigger] = await t<{ reply_id: string | null }[]>`
       select reply_id from public.messages where id = ${job.triggerMessageId} and restaurant_id = ${job.restaurantId}`;
     const confirm = parseConfirmId(trigger?.reply_id ?? null);

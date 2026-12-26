@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./contracts": "./src/contracts/index.ts",
-    "./delivery-fee": "./src/delivery-fee.ts"
+    "./delivery-fee": "./src/delivery-fee.ts",
+    "./location": "./src/location.ts"
   },
   "scripts": {
     "test": "bun test",

@@ -4,7 +4,15 @@
 // Money is integer cents (ADR-006). Dates leave as ISO strings so a result
 // crosses the Server Action boundary unchanged.
 
-import { allowedTargets, type Fulfillment, type InvoiceStatusValue, type OrderStatus } from "@mt/core";
+import {
+  allowedTargets,
+  type Fulfillment,
+  type InvoiceStatusValue,
+  mapsUrl,
+  type OrderStatus,
+  PIN_LABEL,
+  toGeoPoint,
+} from "@mt/core";
 import type { Tx } from "@mt/db";
 
 import type { OrderInvoiceView } from "../invoices/shared";
@@ -33,6 +41,8 @@ export interface BoardOrder {
   readonly customerName: string;
   readonly customerPhone: string;
   readonly addressLine: string;
+  /** FR-291: the map link of a delivery order with a pin. */
+  readonly mapUrl: string | null;
   readonly paymentMethod: PaymentMethodCode | null;
   readonly changeForCents: number | null;
   readonly notes: string | null;
@@ -85,12 +95,14 @@ export interface AddressParts {
   readonly cidade?: string | null;
   readonly uf?: string | null;
   readonly cep?: string | null;
+  readonly latitude?: number | null;
 }
 
 /** FR-034: "Rua X, 12 - Apto 3 - Bairro - Cidade/UF". Empty parts drop out. */
 export function formatAddressLine(a: AddressParts): string {
   const clean = (v: string | null | undefined) => (v?.trim() ? v.trim() : null);
-  const street = [clean(a.logradouro), clean(a.numero)].filter(Boolean).join(", ");
+  const pin = a.latitude == null ? null : PIN_LABEL;
+  const street = [clean(a.logradouro) ?? pin, clean(a.numero)].filter(Boolean).join(", ");
   const city = [clean(a.cidade), clean(a.uf)].filter(Boolean).join("/");
   return [street || null, clean(a.complemento), clean(a.bairro), city || null].filter(Boolean).join(" - ");
 }
@@ -115,6 +127,8 @@ export interface OrderRowForView {
   readonly bairro: string | null;
   readonly cidade: string | null;
   readonly uf: string | null;
+  readonly latitude: number | null;
+  readonly longitude: number | null;
   readonly payment_method: PaymentMethodCode | null;
   readonly change_for_cents: number | null;
   readonly notes: string | null;
@@ -145,6 +159,7 @@ export interface OrderRowForView {
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 export function toBoardOrder(r: OrderRowForView): BoardOrder {
+  const point = toGeoPoint(r.latitude, r.longitude);
   return {
     id: r.id,
     code: r.code,
@@ -155,6 +170,7 @@ export function toBoardOrder(r: OrderRowForView): BoardOrder {
     customerName: r.customer_name,
     customerPhone: r.customer_phone,
     addressLine: r.fulfillment === "pickup" ? "Retirada no balcão" : formatAddressLine(r),
+    mapUrl: point === null ? null : mapsUrl(point),
     paymentMethod: r.payment_method,
     changeForCents: r.change_for_cents,
     notes: r.notes,
@@ -179,7 +195,7 @@ export function orderViewColumns(tx: Tx) {
   return tx`
   o.id, o.code, o.status, o.fulfillment, o.customer_id,
   c.name as customer_name, c.phone as customer_phone,
-  o.cep, o.logradouro, o.numero, o.complemento, o.bairro, o.cidade, o.uf,
+  o.cep, o.logradouro, o.numero, o.complemento, o.bairro, o.cidade, o.uf, o.latitude, o.longitude,
   o.payment_method, o.change_for_cents, o.notes,
   o.subtotal_cents, o.delivery_fee_cents, o.total_cents,
   o.source, o.conversation_id, o.created_at, o.delivered_at, o.cancelled_at, o.cancel_reason, o.paid_at, (o.ai_run_id is not null) as from_ai,

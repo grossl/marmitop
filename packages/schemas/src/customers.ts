@@ -43,7 +43,11 @@ export const updateCustomerBodySchema = z.object(customerShapeSnake).omit({ phon
 export const createCustomerActionSchema = z.object(customerShapeCamel);
 
 /** FR-046: the dashboard edits every field. A phone change is still checked for duplicates by the service. */
-export const updateCustomerActionSchema = z.object(customerShapeCamel).partial().extend({ customerId: uuidSchema });
+export const updateCustomerActionSchema = z.object(customerShapeCamel).partial().extend({
+  customerId: uuidSchema,
+  /** FR-290. */
+  removeLocation: z.boolean().optional(),
+});
 
 export const listCustomersQuerySchema = z.object({ q: searchTermSchema.optional() }).merge(paginationQuerySchema);
 

@@ -695,6 +695,8 @@ components:
         cidade: { type: [string, 'null'] }
         uf: { type: [string, 'null'] }
         codigo_municipio: { type: [string, 'null'] }
+        latitude: { type: [number, 'null'], description: 'Map pin of the address (ADR-052). Read only.' }
+        longitude: { type: [number, 'null'] }
         payment_method:
           description: 'null when the order came from the AI assistant and staff have not set it ("A definir").'
           oneOf:

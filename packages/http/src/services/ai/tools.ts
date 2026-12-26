@@ -3,27 +3,32 @@
 // its Zod schema first. Errors return as results, never as throws, so the model can recover.
 
 import {
+  type AddressRules,
   type AiPauseReason,
   AppError,
+  addressKey,
+  addressQuestion,
   applyCartPatch,
   buttonSet,
   type CartAddress,
-  type CartState,
   type CartChange,
-  type DeliveryFees,
+  type CartState,
+  CONFIRM_ID_PREFIX,
   checkCartChange,
   checkPlaceOrder,
-  CONFIRM_ID_PREFIX,
   confirmButtonId,
+  type DeliveryFees,
   deliveryFeeFor,
   dropShortChange,
   formatBRL,
+  type GeoPoint,
   isCustomerName,
   menuLinkButton,
   missingCartFields,
   quoteCart,
   renderOrderSummary,
   summaryButtons,
+  toGeoPoint,
 } from "@mt/core";
 import type { Tx } from "@mt/db";
 import {
@@ -37,9 +42,9 @@ import type { ZodIssue, ZodTypeAny, z } from "zod";
 
 import type { ServiceDeps } from "../../deps";
 import { createOrderInTx } from "../orders/create-order";
-import { loadOrderSettings } from "../orders/order-settings";
+import { addressRules, loadOrderSettings, type OrderSettings } from "../orders/order-settings";
 import { systemCtx } from "../whatsapp/connection";
-import { loadCart, saveCart } from "./cart-store";
+import { loadCart, type StoredCart, saveCart } from "./cart-store";
 import { isRestaurantOpen, loadTodayMenu } from "./menu";
 import { loadMenuLink } from "./menu-link";
 import { lockPausedByPerson, pauseConversation, storeAiMessage } from "./messages";
@@ -70,8 +75,8 @@ const fail = (code: string, message: string, extra: Readonly<Record<string, unkn
   content: JSON.stringify({ error: code, message, ...extra }),
   errorCode: code,
 });
-const incomplete = (cart: CartState): AiToolResult =>
-  fail("cart_incomplete", "Fill every missing field first.", { missing: missingCartFields(cart) });
+const incomplete = (cart: CartState, rules: AddressRules): AiToolResult =>
+  fail("cart_incomplete", "Fill every missing field first.", { missing: missingCartFields(cart, rules) });
 
 const CHANGE_ERRORS = {
   change_not_cash: "Change is only for dinheiro. Nothing was recorded.",
@@ -143,7 +148,15 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   const base: CartState =
     cart.status === "open"
       ? cart.state
-      : { ...cart.state, lines: [], paymentMethod: null, changeAnswered: false, changeForCents: null, version: 1 };
+      : {
+          ...cart.state,
+          lines: [],
+          addressConfirmed: null,
+          paymentMethod: null,
+          changeAnswered: false,
+          changeForCents: null,
+          version: 1,
+        };
   const change: CartChange | null = input.change && {
     needed: input.change.needed,
     amountCents: input.change.amount_brl === null ? null : Math.round(input.change.amount_brl * 100),
@@ -164,7 +177,13 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     paymentMethod: input.payment_method,
     change,
   });
-  const addressed = await withSavedAddress(tx, scope, patched);
+  const addressed = await withConfirmation(
+    tx,
+    scope,
+    cart,
+    await withSavedAddress(tx, scope, patched, settings),
+    input.address_confirmed === true,
+  );
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   // FR-282: null until the neighborhood is known. The total then counts the items only.
   const fee = deliveryFeeFor(settings, addressed.address.bairro);
@@ -194,12 +213,13 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     })),
     fulfillment: next.fulfillment,
     address: next.address,
+    ...(next.location === null ? {} : { location: "received" }),
     payment_method: next.paymentMethod,
     change_for: next.changeForCents === null ? null : formatBRL(next.changeForCents),
     subtotal: formatBRL(total.subtotalCents),
     delivery_fee: delivery && fee !== null ? formatBRL(fee) : null,
     total: delivery ? (fee === null ? null : formatBRL(total.subtotalCents + fee)) : formatBRL(total.subtotalCents),
-    missing: missingCartFields(next),
+    missing: missingCartFields(next, addressRules(settings)),
   });
 }
 
@@ -216,17 +236,104 @@ async function saveCustomerName(tx: Tx, scope: AiToolScope, name: string): Promi
 
 // FR-217: an empty delivery address takes the customer's saved address, so a returning customer is not
 // asked again. The summary shows it, and an address from the customer replaces it in the cart.
-async function withSavedAddress(tx: Tx, scope: AiToolScope, cart: CartState): Promise<CartState> {
+// With `location`, the saved pin comes along (FR-288).
+async function withSavedAddress(
+  tx: Tx,
+  scope: AiToolScope,
+  cart: CartState,
+  settings: OrderSettings,
+): Promise<CartState> {
   const { logradouro, numero, bairro, complemento } = cart.address;
   // A number or complement alone ("número 9") belongs to the saved street. A neighborhood means another address.
-  if (cart.fulfillment !== "delivery" || logradouro !== null || bairro !== null) return cart;
-  const [saved] = await tx<CartAddress[]>`
-    select logradouro, numero, bairro, complemento from public.customers
-    where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}`;
-  if (!saved?.logradouro) return cart;
+  if (cart.fulfillment !== "delivery" || cart.location !== null || logradouro !== null || bairro !== null) return cart;
+  const saved = await loadSavedAddress(tx, scope);
+  const location = settings.deliveryAddressMethod === "location" ? saved.location : null;
+  if (saved.address.logradouro === null && location === null) return cart;
   return applyCartPatch(cart, {
-    address: { ...saved, numero: numero ?? saved.numero, complemento: complemento ?? saved.complemento },
+    address: {
+      ...saved.address,
+      numero: numero ?? saved.address.numero,
+      complemento: complemento ?? saved.address.complemento,
+    },
+    location,
   });
+}
+
+interface SavedAddress {
+  readonly address: CartAddress;
+  readonly location: GeoPoint | null;
+}
+
+async function loadSavedAddress(tx: Tx, scope: AiToolScope): Promise<SavedAddress> {
+  const [r] = await tx<(CartAddress & { latitude: number | null; longitude: number | null })[]>`
+    select logradouro, numero, bairro, complemento, latitude, longitude from public.customers
+    where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}`;
+  return {
+    address: {
+      logradouro: r?.logradouro || null,
+      numero: r?.numero ?? null,
+      bairro: r?.bairro ?? null,
+      complemento: r?.complemento ?? null,
+    },
+    location: toGeoPoint(r?.latitude, r?.longitude),
+  };
+}
+
+/**
+ * FR-288: a typed "sim" counts only when the server asked about this same address and the customer wrote
+ * since. Otherwise the claim is dropped, and `missing` still has `address_confirmation`.
+ */
+async function withConfirmation(
+  tx: Tx,
+  scope: AiToolScope,
+  stored: StoredCart,
+  cart: CartState,
+  agreed: boolean,
+): Promise<CartState> {
+  const key = addressKey(cart.address, cart.location);
+  if (!agreed || stored.status !== "open" || stored.addressAskedKey !== key || stored.addressAskedAt === null)
+    return cart;
+  const [after] = await tx<{ n: number }[]>`
+    select count(*)::int as n from public.messages
+    where restaurant_id = ${scope.restaurantId} and conversation_id = ${scope.conversationId}
+      and direction = 'in' and created_at > ${stored.addressAskedAt}`;
+  return (after?.n ?? 0) > 0 ? { ...cart, addressConfirmed: key } : cart;
+}
+
+/** FR-288: the server asks about the address the cart has now, and remembers which one it was. */
+async function sendAddressConfirmation(
+  tx: Tx,
+  deps: ServiceDeps,
+  scope: AiToolScope,
+  raw: unknown,
+): Promise<AiToolResult> {
+  const parsed = parse(emptyToolInputSchema, raw);
+  if (!parsed.ok) return parsed.result;
+  const cart = await loadCart(tx, scope.restaurantId, scope.conversationId);
+  const settings = await loadOrderSettings(tx, scope.restaurantId);
+  const missing = cart.status === "open" ? missingCartFields(cart.state, addressRules(settings)) : [];
+  if (cart.id === null || !missing.includes("address_confirmation"))
+    return fail("not_needed", "There is no complete, unconfirmed delivery address.", { missing });
+  if (await lockPausedByPerson(tx, scope.restaurantId, scope.conversationId))
+    return fail("paused", "A person has the conversation. End your turn with no text.");
+  const now = deps.clock.now();
+  const saved = await loadSavedAddress(tx, scope);
+  const key = addressKey(cart.state.address, cart.state.location);
+  const question = addressQuestion(cart.state, key === addressKey(saved.address, saved.location));
+  await storeAiMessage(tx, scope.restaurantId, {
+    conversationId: scope.conversationId,
+    body: question.body,
+    aiRunId: scope.runId,
+    at: now,
+    interactive: question.interactive,
+  });
+  await tx`
+    update public.ai_carts set address_asked_key = ${question.key}, address_asked_at = ${now}
+    where id = ${cart.id} and restaurant_id = ${scope.restaurantId}`;
+  return {
+    ...ok({ sent: true, note: "The customer received the address question. End your turn with no text." }),
+    silencesReply: true,
+  };
 }
 
 async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: unknown): Promise<AiToolResult> {
@@ -235,15 +342,16 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
   const now = deps.clock.now();
   const cart = await loadCart(tx, scope.restaurantId, scope.conversationId);
   const { fulfillment, paymentMethod } = cart.state;
+  const settings = await loadOrderSettings(tx, scope.restaurantId);
+  const rules = addressRules(settings);
   if (
     cart.id === null ||
     cart.status !== "open" ||
-    missingCartFields(cart.state).length > 0 ||
+    missingCartFields(cart.state, rules).length > 0 ||
     fulfillment === null ||
     paymentMethod === null
   )
-    return incomplete(cart.state);
-  const settings = await loadOrderSettings(tx, scope.restaurantId);
+    return incomplete(cart.state, rules);
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   let total: ReturnType<typeof quoteCart>;
   try {
@@ -255,12 +363,13 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
   const current = dropShortChange(cart.state, total.totalCents);
   if (current !== cart.state) {
     await saveCart(tx, scope.restaurantId, scope.conversationId, cart, current);
-    return incomplete(current);
+    return incomplete(current, rules);
   }
   const body = renderOrderSummary({
     total,
     fulfillment,
     address: cart.state.address,
+    location: cart.state.location,
     payment: { method: paymentMethod, changeForCents: cart.state.changeForCents },
   });
   const messageId = await storeAiMessage(tx, scope.restaurantId, {
@@ -334,15 +443,16 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   }
 
   // FR-273, FR-274: this also covers a cart whose summary went out before the payment rules.
-  if (missingCartFields(cart.state).length > 0) return incomplete(cart.state);
   const orderSettings = await loadOrderSettings(tx, scope.restaurantId);
+  const rules = addressRules(orderSettings);
+  if (missingCartFields(cart.state, rules).length > 0) return incomplete(cart.state, rules);
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   try {
     const quote = quoteCart({ cart: cart.state, menu, deliveryFeeCents: cartFee(orderSettings, cart.state), weekday });
     const current = dropShortChange(cart.state, quote.totalCents);
     if (current !== cart.state) {
       await saveCart(tx, scope.restaurantId, scope.conversationId, cart, current);
-      return incomplete(current);
+      return incomplete(current, rules);
     }
   } catch (e) {
     if (e instanceof AppError) return fail(codeOf(e), "An item is no longer on today's menu.");
@@ -350,7 +460,7 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   }
 
   const delivery = fulfillment === "delivery";
-  const address = cart.state.address;
+  const { address, location } = cart.state;
   // FR-187: fill an empty saved name before the order, so the order_received message that
   // createOrderInTx writes greets the customer by name. A new customer's name is their phone
   // (ingest-inbound.ts). A saved name is never replaced.
@@ -375,6 +485,7 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
       numero: delivery ? address.numero : null,
       complemento: delivery ? address.complemento : null,
       bairro: delivery ? address.bairro : null,
+      location: delivery ? location : null,
       cidade: null,
       uf: null,
       codigoMunicipio: null,
@@ -396,8 +507,9 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   await tx`
     update public.ai_carts set status = 'placed', order_id = ${created.id}
     where id = ${cart.id} and restaurant_id = ${scope.restaurantId}`;
+  if (delivery && location !== null) await savePin(tx, scope, address, location);
   // FR-187: fill empty saved address fields from a delivery cart; a saved value is never replaced.
-  if (delivery) {
+  else if (delivery) {
     await tx`
       update public.customers set
         logradouro = coalesce(logradouro, ${address.logradouro}::text),
@@ -406,7 +518,7 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
         bairro = coalesce(bairro, ${address.bairro}::text)
       where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}
         -- Never mix two addresses: fill the gaps only when the street is the same.
-        and (logradouro is null or lower(logradouro) = lower(${address.logradouro}::text))
+        and ((logradouro is null and latitude is null) or lower(logradouro) = lower(${address.logradouro}::text))
     `;
   }
   const status = created.status;
@@ -421,6 +533,20 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     }),
     silencesReply: notified,
   };
+}
+
+/** FR-290: a confirmed pin replaces the whole saved address. The city fields stay only for the same place. */
+async function savePin(tx: Tx, scope: AiToolScope, address: CartAddress, location: GeoPoint): Promise<void> {
+  const saved = await loadSavedAddress(tx, scope);
+  if (addressKey(saved.address, saved.location) === addressKey(address, location)) return;
+  const samePlace = saved.location?.latitude === location.latitude && saved.location.longitude === location.longitude;
+  await tx`
+    update public.customers set
+      logradouro = ${address.logradouro}, numero = ${address.numero}, complemento = ${address.complemento},
+      bairro = ${address.bairro}, latitude = ${location.latitude}, longitude = ${location.longitude},
+      ${samePlace ? tx`` : tx`cep = null, cidade = null, uf = null, codigo_municipio = null,`}
+      updated_at = now()
+    where id = ${scope.customerId} and restaurant_id = ${scope.restaurantId}`;
 }
 
 /** FR-212: an automatic message for the order (order_received, order_confirmed) is queued, not failed. */
@@ -466,6 +592,10 @@ async function replyWithButtons(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
     // A known address does not refuse the form: the customer may want another one.
     if (buttons === "address" && (empty || state.fulfillment !== "delivery"))
       return fail("not_needed", "The address form is only for Entrega, with items in the cart. Reply with plain text.");
+    if (buttons === "address_details") {
+      if (empty || state.fulfillment !== "delivery" || (state.location === null && state.address.logradouro === null))
+        return fail("not_needed", "This form completes a map location. Ask for the location in plain text first.");
+    }
     if (buttons === "payment" && (empty || state.paymentMethod !== null)) return notNeeded;
     if (buttons === "change" && (empty || state.paymentMethod !== "dinheiro" || state.changeAnswered)) return notNeeded;
     interactive = buttonSet(buttons);
@@ -503,6 +633,7 @@ type Handler = (tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: unknown) => 
 const HANDLERS: ReadonlyMap<string, Handler> = new Map<string, Handler>([
   ["search_menu", searchMenu],
   ["update_cart", updateCart],
+  ["send_address_confirmation", sendAddressConfirmation],
   ["send_order_summary", sendOrderSummary],
   ["place_order", placeOrder],
   ["reply_with_buttons", replyWithButtons],

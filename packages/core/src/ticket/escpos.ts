@@ -44,6 +44,19 @@ export function encodeCp860(text: string): number[] {
   return [...text.normalize("NFC")].flatMap(encodeChar);
 }
 
+/** A QR code (GS ( k): model 2, 6-dot modules, error correction M. */
+function qrBytes(text: string): number[] {
+  const data = [...new TextEncoder().encode(text)];
+  const command = (...body: number[]) => [GS, 0x28, 0x6b, body.length & 0xff, body.length >> 8, ...body];
+  return [
+    ...command(0x31, 0x41, 0x32, 0x00),
+    ...command(0x31, 0x43, 6),
+    ...command(0x31, 0x45, 0x31),
+    ...command(0x31, 0x50, 0x30, ...data),
+    ...command(0x31, 0x51, 0x30),
+  ];
+}
+
 export interface EscPosOptions {
   /** Blank lines fed before the cut, so the last line clears the cutter. Default 4. */
   readonly feedLines?: number;
@@ -58,7 +71,7 @@ export function encodeEscPos(lines: readonly TicketLine[], options: EscPosOption
     out.push(ESC, 0x61, line.align === "center" ? 1 : line.align === "right" ? 2 : 0);
     out.push(ESC, 0x45, line.bold ? 1 : 0);
     out.push(GS, 0x21, line.size === "double" ? 0x11 : 0x00);
-    out.push(...encodeCp860(line.text), LF);
+    out.push(...(line.qr === undefined ? encodeCp860(line.text) : qrBytes(line.qr)), LF);
   }
   // Reset the style so the next job starts plain even without its own init.
   out.push(ESC, 0x61, 0, ESC, 0x45, 0, GS, 0x21, 0);

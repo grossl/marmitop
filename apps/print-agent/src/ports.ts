@@ -19,6 +19,9 @@ export interface WireTicket {
     readonly cidade: string | null;
     readonly uf: string | null;
     readonly cep: string | null;
+    /** Absent from an api older than ADR-052. */
+    readonly latitude?: number | null;
+    readonly longitude?: number | null;
     readonly payment_method: "pix" | "dinheiro" | "cartao_credito" | "cartao_debito" | null;
     readonly change_for_cents: number | null;
     readonly subtotal_cents: number;

@@ -1,11 +1,20 @@
 // backend-uatis payload mapping (ADR-002 Amendment 1, 06.api-spec.md). Pure.
 // Webhook events and `GET /v1/messages` items share one message shape, so both map here.
 
-import { ADDRESS_FORM_REPLY_ID, addressFormBody, addressFormOf } from "./ai/address-form";
+import {
+  ADDRESS_DETAILS_REPLY_ID,
+  ADDRESS_FORM_REPLY_ID,
+  addressDetailsBody,
+  addressDetailsOf,
+  addressFormBody,
+  addressFormOf,
+} from "./ai/address-form";
+import type { AddressDetails } from "./ai/address-location";
 import type { MessageButtons } from "./ai/buttons";
 import type { CartAddress } from "./ai/cart";
 import { normalizePhoneE164 } from "./br-documents";
 import { AppError } from "./errors";
+import { type GeoPoint, mapsUrl, toGeoPoint } from "./location";
 
 export type MessageStatus = "pending" | "sent" | "delivered" | "read" | "failed";
 export type MessageDirection = "in" | "out";
@@ -24,6 +33,10 @@ export interface GatewayMessage {
   readonly replyId: string | null;
   /** The answers of the address form (FR-278). Absent or null otherwise. */
   readonly addressForm?: CartAddress | null;
+  /** The answers of the short form after a pin (FR-287). Absent or null otherwise. */
+  readonly addressDetails?: AddressDetails | null;
+  /** The coordinates of a shared location (FR-286). Absent or null otherwise. */
+  readonly location?: GeoPoint | null;
   /** Null when backend-uatis sent a state Marmitop does not know. Callers leave the stored status alone. */
   readonly status: MessageStatus | null;
   /** E.164 when it can be normalized; the raw value otherwise; null when absent. */
@@ -125,26 +138,21 @@ function textOf(content: unknown): string | null {
   return body.length > MESSAGE_BODY_MAX ? body.slice(0, MESSAGE_BODY_MAX) : body;
 }
 
-function finite(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
 /**
  * The text of a `type: "data"`, `kind: "location"` envelope (ADR-002 Amendment 4): the place
- * name and address that are present, then a Google Maps link. Null without finite coordinates.
+ * name and address that are present, then a Google Maps link. Null without valid coordinates.
  */
-function locationOf(content: unknown): string | null {
+function locationOf(content: unknown): { readonly body: string; readonly point: GeoPoint } | null {
   if (!isRecord(content) || content.type !== "data" || content.kind !== "location" || !isRecord(content.data)) {
     return null;
   }
   const data = content.data;
-  const latitude = finite(data.latitude);
-  const longitude = finite(data.longitude);
-  if (latitude === null || longitude === null) return null;
+  const point = toGeoPoint(data.latitude, data.longitude);
+  if (point === null) return null;
   const parts = [str(data.name), str(data.address)].filter((p): p is string => p !== null && p.trim() !== "");
   const label = parts.length > 0 ? parts.join(" - ") : "Localização";
-  const body = `📍 ${label}\nhttps://www.google.com/maps?q=${String(latitude)},${String(longitude)}`;
-  return body.length > MESSAGE_BODY_MAX ? body.slice(0, MESSAGE_BODY_MAX) : body;
+  const body = `📍 ${label}\n${mapsUrl(point)}`;
+  return { body: body.length > MESSAGE_BODY_MAX ? body.slice(0, MESSAGE_BODY_MAX) : body, point };
 }
 
 /** `messages.reply_id` holds 1-256 characters (05.data-model.md). */
@@ -179,27 +187,32 @@ export function mapUatisMessage(raw: unknown): GatewayMessage {
   const direction = raw.direction;
   if (direction !== "in" && direction !== "out") throw invalid("message.direction", 'Expected "in" or "out".');
   const textBody = textOf(raw.content);
-  const locationBody = textBody === null ? locationOf(raw.content) : null;
-  const reply = textBody === null && locationBody === null ? replyOf(raw.content) : null;
-  const form = textBody === null && locationBody === null && reply === null ? addressFormOf(raw.content) : null;
+  const location = textBody === null ? locationOf(raw.content) : null;
+  const reply = textBody === null && location === null ? replyOf(raw.content) : null;
+  const other = textBody === null && location === null && reply === null;
+  const form = other ? addressFormOf(raw.content) : null;
+  const details = other && form === null ? addressDetailsOf(raw.content) : null;
+  const formBody = form !== null ? addressFormBody(form) : details !== null ? addressDetailsBody(details) : null;
   const address = str(raw.contact_address);
   return {
     externalId,
     conversationExternalId: str(raw.conversation_id),
     direction,
-    body: textBody ?? locationBody ?? reply?.title ?? (form === null ? UNSUPPORTED_MEDIA_BODY : addressFormBody(form)),
+    body: textBody ?? location?.body ?? reply?.title ?? formBody ?? UNSUPPORTED_MEDIA_BODY,
     contentType:
       textBody !== null
         ? "text"
-        : locationBody !== null
+        : location !== null
           ? "location"
           : reply !== null
             ? "reply"
-            : form !== null
+            : formBody !== null
               ? "form"
               : "unsupported",
-    replyId: form === null ? (reply?.id ?? null) : ADDRESS_FORM_REPLY_ID,
+    replyId: form !== null ? ADDRESS_FORM_REPLY_ID : details !== null ? ADDRESS_DETAILS_REPLY_ID : (reply?.id ?? null),
     ...(form === null ? {} : { addressForm: form }),
+    ...(details === null ? {} : { addressDetails: details }),
+    ...(location === null ? {} : { location: location.point }),
     status: mapStatus(raw.status),
     contactAddress: address ? (normalizePhoneE164(address) ?? address) : null,
     createdAt: date(raw.created_at, "message.created_at"),

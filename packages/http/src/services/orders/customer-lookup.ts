@@ -4,7 +4,7 @@
 // customer CRUD (FR-040..FR-049) lives in services/messaging. These two read
 // and create the minimum the picker needs.
 
-import { AppError } from "@mt/core";
+import { AppError, mapsUrl, toGeoPoint } from "@mt/core";
 import { lookupCustomersActionSchema, quickCreateCustomerActionSchema } from "@mt/schemas";
 
 import { defineService } from "../../service";
@@ -22,6 +22,8 @@ export interface PickerCustomer {
   readonly cidade: string | null;
   readonly uf: string | null;
   readonly codigoMunicipio: string | null;
+  /** FR-289: the saved address has a map pin, so an order to it needs no street. */
+  readonly mapUrl: string | null;
 }
 
 interface PickerRow {
@@ -36,7 +38,14 @@ interface PickerRow {
   cidade: string | null;
   uf: string | null;
   codigo_municipio: string | null;
+  latitude: number | null;
+  longitude: number | null;
 }
+
+const mapUrlOf = (r: PickerRow): string | null => {
+  const point = toGeoPoint(r.latitude, r.longitude);
+  return point === null ? null : mapsUrl(point);
+};
 
 const toPicker = (r: PickerRow): PickerCustomer => ({
   id: r.id,
@@ -50,6 +59,7 @@ const toPicker = (r: PickerRow): PickerCustomer => ({
   cidade: r.cidade,
   uf: r.uf,
   codigoMunicipio: r.codigo_municipio,
+  mapUrl: mapUrlOf(r),
 });
 
 
@@ -63,7 +73,7 @@ export const lookupCustomers = defineService({
     const pattern = term ? likePattern(term) : null;
     const ids = input.ids ?? [];
     const rows = await tx<PickerRow[]>`
-      select id, name, phone, cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio
+      select id, name, phone, cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio, latitude, longitude
       from public.customers
       where restaurant_id = ${ctx.restaurantId}
         and (
@@ -93,7 +103,7 @@ export const quickCreateCustomer = defineService({
     const [row] = await tx<PickerRow[]>`
       insert into public.customers (restaurant_id, name, phone)
       values (${ctx.restaurantId}, ${input.name}, ${input.phone})
-      returning id, name, phone, cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio
+      returning id, name, phone, cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio, latitude, longitude
     `;
     if (row === undefined) throw new AppError("forbidden", "Your role cannot perform this action.");
     return toPicker(row);

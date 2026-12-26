@@ -45,6 +45,8 @@ describe("toBoardOrder (FR-021, ADR-017)", () => {
     complemento: null,
     bairro: "Centro",
     cidade: null,
+    latitude: null,
+    longitude: null,
     uf: null,
     payment_method: "pix",
     change_for_cents: null,
