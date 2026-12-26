@@ -98,6 +98,9 @@ const orderTotals = (totalCents: number, pending: boolean) =>
     ? { total: null, items_total: formatBRL(totalCents), delivery_fee: FEE_PENDING_LABEL }
     : { total: formatBRL(totalCents) };
 
+const ADDRESS_FIELDS: readonly string[] = ["location", "logradouro", "numero", "bairro", "address_confirmation"];
+const isAddressField = (field: string): boolean => ADDRESS_FIELDS.includes(field);
+
 const MAX_ISSUES = 3;
 
 /**
@@ -621,7 +624,21 @@ async function replyWithButtons(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
       const { allowPickup } = await loadOrderSettings(tx, scope.restaurantId);
       if (!allowPickup) return fail("pickup_disabled", "Only Entrega is available. Reply with plain text.");
     }
-    // A known address does not refuse the form: the customer may want another one.
+    // FR-294: with a complete address by location, the model once sent the payment question with this form.
+    // "Outro endereço" makes the address incomplete again. Another change comes as a new pin or as text.
+    if (buttons === "address" || buttons === "address_details") {
+      const rules = addressRules(await loadOrderSettings(tx, scope.restaurantId));
+      const missing = missingCartFields(state, rules);
+      if (rules.method === "location" && !empty && state.fulfillment === "delivery" && !missing.some(isAddressField))
+        return fail(
+          "not_needed",
+          missing.includes("payment_method")
+            ? 'The address is complete. To ask how the customer will pay, call reply_with_buttons again with buttons "payment". For another address, ask in plain text.'
+            : "The address is complete. Go on with `missing`. For another address, ask in plain text.",
+          { missing },
+        );
+    }
+    // With the method `form`, a known address does not refuse the form: the customer may want another one.
     if (buttons === "address" && (empty || state.fulfillment !== "delivery"))
       return fail("not_needed", "The address form is only for Entrega, with items in the cart. Reply with plain text.");
     if (buttons === "address_details") {

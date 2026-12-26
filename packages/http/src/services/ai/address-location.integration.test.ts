@@ -1,4 +1,4 @@
-// covers FR-285, FR-286, FR-287, FR-288, FR-289, FR-290, FR-291, FR-292, FR-293, NFR-001
+// covers FR-285, FR-286, FR-287, FR-288, FR-289, FR-290, FR-291, FR-292, FR-293, FR-294, NFR-001
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   ADDRESS_DETAILS_REPLY_ID,
@@ -268,6 +268,47 @@ describe("the chat order with a pin", () => {
     await turn(await receive({}), [order(), { text: "Qual é o endereço?" }]);
     await turn(await sendPin(), [{ text: "ok" }]);
     expect(await cart()).toMatchObject({ latitude: null, longitude: null });
+  });
+});
+
+describe("the forms after a complete address (FR-294)", () => {
+  const say = (buttons: string, text = "Como vai pagar?") => tool("reply_with_buttons", { text, buttons });
+  const lastButtons = async () =>
+    (
+      await db<{ interactive: { kind: string } | null }[]>`
+        select interactive from public.messages where conversation_id = ${a.conversationId} and direction = 'out'
+        order by created_at desc limit 1`
+    )[0]?.interactive;
+
+  test("the payment question with an address form is refused, and the same turn sends the payment list", async () => {
+    const noPayment = update({
+      items: [{ menu_item_id: a.menuItemId, size_id: a.menuItemSizeId, quantity: 2, notes: null }],
+      fulfillment: "delivery",
+      customer_name: "Ana",
+    });
+    await turn(await receive({}), [noPayment, { text: "Me envia a localização?" }]);
+    expect(await turn(await sendPin(), [say("address_details", "Tem número?"), { text: "" }])).toMatchObject([
+      { ok: true },
+    ]);
+    const calls = await turn(await sendDetails({ numero: "132", complemento: null }), [
+      say("address"),
+      say("address_details"),
+      say("payment"),
+      { text: "" },
+    ]);
+    expect(calls.map((c) => c.error_code)).toEqual(["not_needed", "not_needed", null]);
+    expect(await lastButtons()).toMatchObject({ kind: "list" });
+  });
+
+  test("the forms still open while the address is missing, or after Outro endereço", async () => {
+    await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
+    expect(
+      await turn(await receive({ body: "não sei enviar" }), [say("address", "Qual é o endereço?"), { text: "" }]),
+    ).toMatchObject([{ ok: true }]);
+    await db`delete from public.ai_carts where restaurant_id = ${a.restaurantId}`;
+    await readyToConfirm();
+    const other = await receive(await button("Outro endereço"));
+    expect(await turn(other, [say("address", "Qual é o endereço?"), { text: "" }])).toMatchObject([{ ok: true }]);
   });
 });
 
