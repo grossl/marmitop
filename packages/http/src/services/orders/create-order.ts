@@ -12,6 +12,7 @@ import {
   type ErrorDetail,
   type GeoPoint,
   initialStatus,
+  isFeePending,
   type MenuItemForOrder,
   type OrderStatus,
   toGeoPoint,
@@ -37,7 +38,9 @@ export interface CreatedOrder {
   readonly id: string;
   readonly code: string;
   readonly status: OrderStatus;
+  /** The items only while `feePending` (FR-292). */
   readonly totalCents: number;
+  readonly feePending: boolean;
 }
 
 const blank = (v: string | null | undefined) => (v === undefined || v === null || v.trim() === "" ? null : v);
@@ -211,7 +214,7 @@ export async function createOrderInTx(
     const missing: ErrorDetail[] = [];
     if (!address.logradouro && location === null)
       missing.push({ path: "logradouro", code: "required", message: "Informe a rua." });
-    if (!address.bairro && (location === null || settings.deliveryFees.length > 0))
+    if (!address.bairro && location === null)
       missing.push({ path: "bairro", code: "required", message: "Informe o bairro." });
     if (missing.length > 0)
       throw new AppError("validation_failed", "Delivery address is incomplete.", { details: missing });
@@ -224,6 +227,7 @@ export async function createOrderInTx(
     input.items.map((i) => i.menuItemId),
   );
 
+  const feePending = isFeePending(settings.deliveryAddressMethod, location);
   const total = computeOrderTotal({
     lines: input.items.map((i) => ({
       menuItemId: i.menuItemId,
@@ -233,8 +237,8 @@ export async function createOrderInTx(
     })),
     menu,
     fulfillment: input.fulfillment,
-    // FR-281: the neighborhood is required above, so the fee is known.
-    deliveryFeeCents: deliveryFeeFor(settings, address.bairro) ?? settings.deliveryFeeCents,
+    // FR-281: without a pin the neighborhood is required above, so the fee is known.
+    deliveryFeeCents: feePending ? 0 : (deliveryFeeFor(settings, address.bairro) ?? settings.deliveryFeeCents),
     weekday: weekdayInTimezone(deps.clock.now(), settings.timezone),
   });
 
@@ -257,7 +261,7 @@ export async function createOrderInTx(
         cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio,
         latitude, longitude,
         payment_method, change_for_cents, notes,
-        subtotal_cents, delivery_fee_cents, total_cents,
+        subtotal_cents, delivery_fee_cents, delivery_fee_pending, total_cents,
         source, conversation_id, created_by, created_by_api_key
       ) values (
         ${ctx.restaurantId}, ${codeRow.code}, ${input.customerId}, ${status}, ${input.fulfillment},
@@ -265,7 +269,7 @@ export async function createOrderInTx(
         ${address.cidade}, ${address.uf}, ${address.codigoMunicipio},
         ${location?.latitude ?? null}, ${location?.longitude ?? null},
         ${input.paymentMethod}, ${input.changeForCents ?? null}, ${input.notes ?? null},
-        ${total.subtotalCents}, ${total.deliveryFeeCents}, ${total.totalCents},
+        ${total.subtotalCents}, ${total.deliveryFeeCents}, ${feePending}, ${total.totalCents},
         ${input.source}, ${input.conversationId ?? null}, ${ctx.actorType === "user" ? ctx.userId : null},
         ${ctx.actorType === "api_key" ? ctx.apiKeyId : null}
       )
@@ -294,6 +298,7 @@ export async function createOrderInTx(
     orderId: order.id,
     orderCode: codeRow.code,
     customerName: named?.name ?? "",
+    feePending,
     conversationId: input.conversationId ?? null,
     confirmedFor: confirmedAtCreation ? input.fulfillment : null,
   });
@@ -317,7 +322,7 @@ export async function createOrderInTx(
       now,
       { notifyCustomer: false },
     );
-    return { id: order.id, code: codeRow.code, status: moved.status, totalCents: total.totalCents };
+    return { id: order.id, code: codeRow.code, status: moved.status, totalCents: total.totalCents, feePending };
   }
-  return { id: order.id, code: codeRow.code, status, totalCents: total.totalCents };
+  return { id: order.id, code: codeRow.code, status, totalCents: total.totalCents, feePending };
 }

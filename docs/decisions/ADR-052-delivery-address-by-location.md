@@ -19,9 +19,9 @@ Option 1, as a setting. Option 2 can come later: the stored coordinates are its 
 * `restaurant_settings.delivery_address_method` is `form` (default) or `location`. `form` works as before.
 * With `location`, the assistant asks for the location in text. `backend-uatis` cannot send WhatsApp's location request button, and it does not change here.
 * The pin arrives as an inbound message. The ingest stores its coordinates in `messages.form_answers`, as it does for form answers. The next turn copies them to the cart before the model runs.
-* A short form asks for the number, the complement, and the neighborhood. The neighborhood appears only when the restaurant has fees by neighborhood (ADR-050).
+* A short form asks for the number and the complement, both optional. It does not ask for the neighborhood.
 * The customer confirms every delivery address once per order, a saved one too. The server writes that message and its buttons. The confirmation holds a key of the address, so a changed address needs a new one. A submitted full address form counts as confirmed.
-* An order with coordinates needs no street. It needs a neighborhood only when the fee depends on it.
+* An order with coordinates needs no street and no neighborhood. Staff set its delivery fee (ADR-053).
 * A confirmed pin replaces the whole saved address when the order is created. The parts of two addresses never mix.
 * The ticket prints the map link as a QR code, because a courier cannot tap paper.
 

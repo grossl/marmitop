@@ -12,6 +12,7 @@ import {
   decideInboundAutoMessage,
   decideOrderReceived,
   decideOrderStatusMessage,
+  FEE_PENDING_LABEL,
   type Fulfillment,
   ORDER_STATUS_MESSAGE_KINDS,
   type OrderStatus,
@@ -190,11 +191,16 @@ export interface OrderReceivedInput {
   readonly conversationId: string | null;
   /** FR-241, ADR-036: the fulfillment of an order confirmed at creation; null or absent otherwise. */
   readonly confirmedFor?: Fulfillment | null;
+  /** FR-293: the text then says that the fee is "A confirmar". */
+  readonly feePending?: boolean;
 }
 
 export type OrderReceivedOutcome =
   | { readonly action: "skip"; readonly reason: "disabled" | "no_conversation" }
   | { readonly action: "send_text" | "send_template" | "fail"; readonly messageId: string };
+
+/** An approved template has a fixed text, so only a plain text gets this line. */
+export const withPendingFee = (body: string): string => `${body}\n\nTaxa de entrega: ${FEE_PENDING_LABEL}`;
 
 const OUTSIDE_WINDOW_MESSAGE = "Fora da janela de 24h e sem modelo aprovado.";
 
@@ -231,7 +237,7 @@ export async function enqueueOrderReceived(
   const messageId = await storeAutomaticMessage(tx, restaurantId, {
     conversationId: input.conversationId,
     kind: "order_received",
-    body: decision.body,
+    body: decision.action === "send_text" && input.feePending ? withPendingFee(decision.body) : decision.body,
     orderId: input.orderId,
     template:
       decision.action === "send_template" ? { name: decision.templateName, language: decision.templateLanguage } : null,
@@ -249,6 +255,7 @@ export interface OrderStatusMessageInput {
   readonly fulfillment: Fulfillment;
   /** The order's WhatsApp conversation; null for a counter order. */
   readonly conversationId: string | null;
+  readonly feePending?: boolean;
   readonly customerId: string;
   readonly now: Date;
 }
@@ -303,7 +310,10 @@ export async function enqueueOrderStatusMessage(
   const messageId = await storeAutomaticMessage(tx, restaurantId, {
     conversationId: input.conversationId,
     kind: decision.kind,
-    body: decision.body,
+    body:
+      decision.action === "send_text" && decision.kind === "order_confirmed" && input.feePending
+        ? withPendingFee(decision.body)
+        : decision.body,
     orderId: input.orderId,
     template:
       decision.action === "send_template" ? { name: decision.templateName, language: decision.templateLanguage } : null,

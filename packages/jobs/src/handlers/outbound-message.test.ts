@@ -1,6 +1,6 @@
 // covers FR-283, FR-277, FR-279, FR-265, FR-101, FR-108, FR-117, FR-019, ADR-014, ADR-017 #4 (at-most-once send)
 import { beforeEach, describe, expect, test } from "bun:test";
-import { addressDetailsFormFor, addressFormFor, buttonSet, FakeGateway, GatewayError } from "@mt/core";
+import { ADDRESS_DETAILS_FORM, addressFormFor, buttonSet, FakeGateway, GatewayError } from "@mt/core";
 import { QUEUES } from "@mt/db";
 
 import type { JobContext } from "../framework/types";
@@ -106,13 +106,13 @@ describe("mt_outbound_messages handler", () => {
     expect([...gateway.forms.keys()]).toEqual([addressFormFor(["Centro"]).name]);
   });
 
-  test("a map location gets the short form, with the same neighborhoods (FR-287)", async () => {
+  test("a map location gets the short form, with no neighborhood (FR-287)", async () => {
     withButtons("address_details");
     if (store.claimResult.kind !== "claimed") throw new Error("not claimed");
     const { message } = store.claimResult;
     store.claimResult = { ...store.claimResult, message: { ...message, neighborhoods: ["Centro"] } };
     expect(await handler().run(ctx())).toEqual({ kind: "ok" });
-    expect([...gateway.forms.keys()]).toEqual([addressDetailsFormFor(["Centro"]).name]);
+    expect([...gateway.forms.keys()]).toEqual([ADDRESS_DETAILS_FORM.name]);
   });
 
   test.each([

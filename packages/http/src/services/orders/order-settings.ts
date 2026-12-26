@@ -68,5 +68,5 @@ export async function loadOrderSettings(tx: Tx, restaurantId: string): Promise<O
 
 /** What `missingCartFields` needs to know (FR-288, FR-289). */
 export function addressRules(settings: OrderSettings): AddressRules {
-  return { method: settings.deliveryAddressMethod, feesByNeighborhood: settings.deliveryFees.length > 0 };
+  return { method: settings.deliveryAddressMethod };
 }

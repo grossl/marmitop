@@ -26,6 +26,8 @@ export interface WireTicket {
     readonly change_for_cents: number | null;
     readonly subtotal_cents: number;
     readonly delivery_fee_cents: number;
+    /** Absent from an api older than ADR-053. */
+    readonly delivery_fee_pending?: boolean;
     readonly total_cents: number;
     readonly items: readonly {
       readonly name: string;

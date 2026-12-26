@@ -9,7 +9,6 @@ import { formatAddressLine } from "./summary";
 export interface AddressDetails {
   readonly numero: string | null;
   readonly complemento: string | null;
-  readonly bairro: string | null;
 }
 
 /** `messages.form_answers`. A full address has no `kind`, as migration 0039 stored it. */
@@ -40,7 +39,6 @@ export function applyAddressAnswer(cart: CartState, answer: AddressAnswer, metho
       numero: answer.numero,
       // Blank text clears a field, and null keeps it (FR-276). The form always asks for the complement.
       complemento: answer.complemento ?? "",
-      bairro: answer.bairro,
     },
   });
 }

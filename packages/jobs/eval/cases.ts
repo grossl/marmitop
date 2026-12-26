@@ -476,7 +476,7 @@ export const CASES: readonly EvalCase[] = [
     customer: [
       "1 marmita de frango grande, sem bebida, entrega, pago no pix",
       { pin: { latitude: -23.5505, longitude: -46.6333 } },
-      { details: { numero: "342", complemento: "apto 12", bairro: null } },
+      { details: { numero: "342", complemento: "apto 12" } },
       { tap: "Sim, está certo" },
       "sim",
     ],

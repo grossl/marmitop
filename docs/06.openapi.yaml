@@ -680,7 +680,7 @@ components:
             order: { $ref: '#/components/schemas/Order' }
     Order:
       type: object
-      required: [id, code, status, customer_id, fulfillment, payment_method, subtotal_cents, delivery_fee_cents, total_cents, source, items, created_at]
+      required: [id, code, status, customer_id, fulfillment, payment_method, subtotal_cents, delivery_fee_cents, delivery_fee_pending, total_cents, source, items, created_at]
       properties:
         id: { type: string, format: uuid }
         code: { type: string, examples: [ORD-012] }
@@ -706,6 +706,7 @@ components:
         notes: { type: [string, 'null'] }
         subtotal_cents: { type: integer }
         delivery_fee_cents: { type: integer }
+        delivery_fee_pending: { type: boolean, description: Staff have not set the fee yet. The total is the items only (ADR-053). }
         total_cents: { type: integer }
         source: { $ref: '#/components/schemas/OrderSource' }
         conversation_id: { type: [string, 'null'], format: uuid }

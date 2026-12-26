@@ -17,12 +17,13 @@ import {
   checkCartChange,
   checkPlaceOrder,
   confirmButtonId,
-  type DeliveryFees,
   deliveryFeeFor,
   dropShortChange,
+  FEE_PENDING_LABEL,
   formatBRL,
   type GeoPoint,
   isCustomerName,
+  isFeePending,
   menuLinkButton,
   missingCartFields,
   quoteCart,
@@ -83,9 +84,19 @@ const CHANGE_ERRORS = {
   change_amount_required: "Ask 'Para quanto?'. Nothing was recorded.",
 } as const;
 
-/** The fee of a complete cart. Retirada has no neighborhood, and its total ignores the fee. */
-const cartFee = (settings: DeliveryFees, cart: CartState): number =>
-  deliveryFeeFor(settings, cart.address.bairro) ?? settings.deliveryFeeCents;
+/** FR-292: staff set the fee after the order. */
+const feePending = (settings: OrderSettings, cart: CartState): boolean =>
+  cart.fulfillment === "delivery" && isFeePending(settings.deliveryAddressMethod, cart.location);
+
+/** The fee of a complete cart, 0 while it is pending. Retirada has no neighborhood, and its total ignores the fee. */
+const cartFee = (settings: OrderSettings, cart: CartState): number =>
+  feePending(settings, cart) ? 0 : (deliveryFeeFor(settings, cart.address.bairro) ?? settings.deliveryFeeCents);
+
+/** What `place_order` tells the model. A total without the fee would be a wrong promise. */
+const orderTotals = (totalCents: number, pending: boolean) =>
+  pending
+    ? { total: null, items_total: formatBRL(totalCents), delivery_fee: FEE_PENDING_LABEL }
+    : { total: formatBRL(totalCents) };
 
 const MAX_ISSUES = 3;
 
@@ -186,7 +197,8 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
   );
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
   // FR-282: null until the neighborhood is known. The total then counts the items only.
-  const fee = deliveryFeeFor(settings, addressed.address.bairro);
+  const pending = feePending(settings, addressed);
+  const fee = pending ? null : deliveryFeeFor(settings, addressed.address.bairro);
   let total: ReturnType<typeof quoteCart>;
   try {
     total = quoteCart({ cart: addressed, menu, deliveryFeeCents: fee ?? 0, weekday });
@@ -217,7 +229,7 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     payment_method: next.paymentMethod,
     change_for: next.changeForCents === null ? null : formatBRL(next.changeForCents),
     subtotal: formatBRL(total.subtotalCents),
-    delivery_fee: delivery && fee !== null ? formatBRL(fee) : null,
+    delivery_fee: pending ? FEE_PENDING_LABEL : delivery && fee !== null ? formatBRL(fee) : null,
     total: delivery ? (fee === null ? null : formatBRL(total.subtotalCents + fee)) : formatBRL(total.subtotalCents),
     missing: missingCartFields(next, addressRules(settings)),
   });
@@ -370,6 +382,7 @@ async function sendOrderSummary(tx: Tx, deps: ServiceDeps, scope: AiToolScope, r
     fulfillment,
     address: cart.state.address,
     location: cart.state.location,
+    feePending: feePending(settings, cart.state),
     payment: { method: paymentMethod, changeForCents: cart.state.changeForCents },
   });
   const messageId = await storeAiMessage(tx, scope.restaurantId, {
@@ -401,13 +414,18 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
 
   // Idempotent: a cart placed in the last 30 minutes answers with its order.
   if (cart.status === "placed" && cart.orderId !== null) {
-    const [o] = await tx<{ code: string; status: string; total_cents: number }[]>`
-      select code, status, total_cents from public.orders
+    const [o] = await tx<{ code: string; status: string; total_cents: number; delivery_fee_pending: boolean }[]>`
+      select code, status, total_cents, delivery_fee_pending from public.orders
       where id = ${cart.orderId} and restaurant_id = ${scope.restaurantId}`;
     if (o !== undefined) {
       const notified = await customerNotified(tx, scope.restaurantId, cart.orderId);
       return {
-        ...ok({ code: o.code, status: o.status, total: formatBRL(o.total_cents), customer_notified: notified }),
+        ...ok({
+          code: o.code,
+          status: o.status,
+          ...orderTotals(o.total_cents, o.delivery_fee_pending),
+          customer_notified: notified,
+        }),
         silencesReply: notified,
       };
     }
@@ -527,7 +545,7 @@ async function placeOrder(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     ...ok({
       code: created.code,
       status,
-      total: formatBRL(created.totalCents),
+      ...orderTotals(created.totalCents, created.feePending),
       delivery_estimate_minutes: orderSettings.showDeliveryEstimate ? orderSettings.deliveryEstimateMinutes : null,
       customer_notified: notified,
     }),

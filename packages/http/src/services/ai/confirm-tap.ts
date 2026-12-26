@@ -6,6 +6,7 @@ import type { ConfirmTap } from "@mt/core";
 import type { Tx } from "@mt/db";
 
 import type { ServiceDeps } from "../../deps";
+import { withPendingFee } from "../whatsapp/automatic";
 import { loadCart } from "./cart-store";
 import { lockPausedByPerson, storeAiMessage } from "./messages";
 import { type AiToolScope, runAiTool } from "./tools";
@@ -41,10 +42,11 @@ export async function confirmByTap(
   if (!placed.ok) return { kind: "failed", reason: placed.errorCode ?? "unknown", tool };
   // FR-212: no automatic message went out, so this text gives the code. It commits with the order.
   if (placed.silencesReply !== true) {
-    const { code } = JSON.parse(placed.content) as { code: string };
+    const { code, delivery_fee } = JSON.parse(placed.content) as { code: string; delivery_fee?: string };
+    const text = `Recebemos seu pedido ${code}!`;
     await storeAiMessage(tx, scope.restaurantId, {
       conversationId: scope.conversationId,
-      body: `Recebemos seu pedido ${code}!`,
+      body: delivery_fee === undefined ? text : withPendingFee(text),
       aiRunId: scope.runId,
       at: deps.clock.now(),
     });

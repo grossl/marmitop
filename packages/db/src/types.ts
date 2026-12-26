@@ -421,6 +421,8 @@ export interface OrderRow extends AddressColumns, LocationColumns {
   notes: string | null;
   subtotal_cents: number;
   delivery_fee_cents: number;
+  /** FR-292 (migration 0043). */
+  delivery_fee_pending: boolean;
   total_cents: number;
   source: OrderSource;
   conversation_id: string | null;

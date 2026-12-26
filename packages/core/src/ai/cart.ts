@@ -162,8 +162,6 @@ export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
 /** What the restaurant needs in a delivery address. */
 export interface AddressRules {
   readonly method: DeliveryAddressMethod;
-  /** The fee depends on the neighborhood (ADR-050). */
-  readonly feesByNeighborhood: boolean;
 }
 
 /** FR-289: a pin needs no street, and a neighborhood only for the fee. FR-288: `location` needs a confirmation. */
@@ -173,13 +171,13 @@ function missingAddressFields(cart: CartState, rules: AddressRules): CartField[]
   const missing: CartField[] = [];
   if (location === null && address.logradouro === null) missing.push("logradouro");
   if (address.numero === null) missing.push("numero");
-  if (address.bairro === null && (location === null || rules.feesByNeighborhood)) missing.push("bairro");
+  if (address.bairro === null && location === null) missing.push("bairro");
   if (rules.method === "location" && missing.length === 0 && cart.addressConfirmed !== addressKey(address, location))
     missing.push("address_confirmation");
   return missing;
 }
 
-const FORM_RULES: AddressRules = { method: "form", feesByNeighborhood: false };
+const FORM_RULES: AddressRules = { method: "form" };
 
 export function missingCartFields(cart: CartState, rules: AddressRules = FORM_RULES): CartField[] {
   const missing: CartField[] = [];

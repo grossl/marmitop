@@ -55,6 +55,7 @@ export function toTicketInput(t: WireTicket): OrderTicketInput {
     changeForCents: o.change_for_cents,
     subtotalCents: o.subtotal_cents,
     deliveryFeeCents: o.delivery_fee_cents,
+    deliveryFeePending: o.delivery_fee_pending === true,
     totalCents: o.total_cents,
   };
 }
