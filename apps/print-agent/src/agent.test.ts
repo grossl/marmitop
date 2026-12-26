@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { runOnce } from "./agent";
 import { loadConfig } from "./config";
 import { HttpPrintJobApi } from "./http-api";
-import { FilePrintedRecord } from "./printed-file";
 import type { ClaimedJob, Logger, PrintedRecord, PrintJobApi, TicketPrinter, WireTicket } from "./ports";
+import { FilePrintedRecord } from "./printed-file";
 
 const KEY = "mtk_test_CasaDev0000000000000000000000001";
 
@@ -101,6 +101,16 @@ describe("runOnce", () => {
       { id: "j1", printed: true },
       { id: "j2", printed: true },
     ]);
+  });
+
+  test("a map location prints the link as a QR code (FR-291)", async () => {
+    const pinned = {
+      ...ticket,
+      order: { ...ticket.order, fulfillment: "delivery" as const, latitude: -23.5, longitude: -46.6 },
+    };
+    const printer = new FakePrinter();
+    await runOnce({ ...base(), api: new FakeApi([{ ...job("j1"), ticket: pinned }]), printer, log: memoryLog() });
+    expect(new TextDecoder("latin1").decode(printer.printed[0])).toContain("https://www.google.com/maps?q=-23.5,-46.6");
   });
 
   test("a printer error reports printed: false with the error", async () => {

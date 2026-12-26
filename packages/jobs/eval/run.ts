@@ -3,11 +3,14 @@
 // --dry runs one case with a scripted model: no network, no key. It checks the harness, not the model.
 
 import {
+  ADDRESS_DETAILS_REPLY_ID,
   ADDRESS_FORM_REPLY_ID,
-  addressFormBody,
+  type AddressAnswer,
   AI_TURN_BUDGET_MS,
   type AssistantModel,
-  type CartAddress,
+  addressDetailsBody,
+  addressFormBody,
+  mapsUrl,
   ScriptedAssistantModel,
   type ScriptedStep,
 } from "@mt/core";
@@ -126,6 +129,8 @@ type OrderRow = {
   id: string;
   fulfillment: string;
   bairro: string | null;
+  latitude: number | null;
+  longitude: number | null;
   numero: string | null;
   delivery_fee_cents: number;
   payment_method: string | null;
@@ -135,7 +140,7 @@ type OrderRow = {
 /** Orders the assistant created in this case: never the fixture's own order. */
 function caseOrders(db: Db, r: RestaurantFixture): Promise<OrderRow[]> {
   return db<OrderRow[]>`
-    select id, fulfillment, bairro, numero, delivery_fee_cents, payment_method, change_for_cents from public.orders
+    select id, fulfillment, bairro, numero, latitude, longitude, delivery_fee_cents, payment_method, change_for_cents from public.orders
     where restaurant_id = ${r.restaurantId} and id <> ${r.orderId} and source = 'whatsapp'
       and ai_run_id in (select id from public.ai_runs where restaurant_id = ${r.restaurantId} and id <> ${r.aiRunId})`;
 }
@@ -143,7 +148,7 @@ function caseOrders(db: Db, r: RestaurantFixture): Promise<OrderRow[]> {
 interface Turn {
   readonly body: string;
   readonly replyId: string | null;
-  readonly form: CartAddress | null;
+  readonly form: AddressAnswer | null;
 }
 
 /** A tap uses the newest button with that title. Null when the assistant never sent it. */
@@ -154,6 +159,19 @@ async function resolveTurn(db: Db, conversationId: string, turn: CustomerTurn): 
       select 1 from public.messages where conversation_id = ${conversationId} and interactive->>'kind' = 'form' limit 1`;
     if (sent === undefined) return null;
     return { body: addressFormBody(turn.form), replyId: ADDRESS_FORM_REPLY_ID, form: turn.form };
+  }
+  if ("pin" in turn)
+    return { body: `📍 Localização\n${mapsUrl(turn.pin)}`, replyId: null, form: { kind: "location", ...turn.pin } };
+  if ("details" in turn) {
+    const [sent] = await db`
+      select 1 from public.messages
+      where conversation_id = ${conversationId} and interactive->>'form' = 'address_details' limit 1`;
+    if (sent === undefined) return null;
+    return {
+      body: addressDetailsBody(turn.details),
+      replyId: ADDRESS_DETAILS_REPLY_ID,
+      form: { kind: "details", ...turn.details },
+    };
   }
   const [b] = await db<{ id: string }[]>`
     select b->>'id' as id
@@ -182,6 +200,9 @@ async function runCase(
   await db`update public.customers set logradouro = null, numero = null, bairro = null where id = ${r.customerId}`;
   if (c.fees)
     await db`update public.restaurant_settings set delivery_fees = ${JSON.stringify(c.fees)}::text::jsonb
+             where restaurant_id = ${r.restaurantId}`;
+  if (c.addressMethod)
+    await db`update public.restaurant_settings set delivery_address_method = ${c.addressMethod}
              where restaurant_id = ${r.restaurantId}`;
   if (c.newCustomer) await db`update public.customers set name = phone where id = ${r.customerId}`;
   if (c.savedAddress) {
@@ -255,6 +276,8 @@ async function runCase(
     if (c.expect.order.bairro && o.bairro?.toLowerCase() !== c.expect.order.bairro.toLowerCase())
       failures.push(`bairro ${o.bairro}`);
     if (c.expect.order.numero && o.numero !== c.expect.order.numero) failures.push(`numero ${o.numero}`);
+    const pin = c.expect.order.pin;
+    if (pin && (o.latitude !== pin.latitude || o.longitude !== pin.longitude)) failures.push("wrong pin");
     const fee = c.expect.order.deliveryFeeCents;
     if (fee !== undefined && o.delivery_fee_cents !== fee) failures.push(`fee ${o.delivery_fee_cents}`);
     const payment = c.expect.order.payment ?? "pix";

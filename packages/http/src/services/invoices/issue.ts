@@ -70,6 +70,8 @@ interface OrderRow {
   cidade: string | null;
   uf: string | null;
   codigo_municipio: string | null;
+  latitude: number | null;
+  longitude: number | null;
   payment_method: PaymentMethod | null;
   change_for_cents: number | null;
   delivery_fee_cents: number;
@@ -87,7 +89,13 @@ interface CustomerRow {
   cidade: string | null;
   uf: string | null;
   codigo_municipio: string | null;
+  latitude: number | null;
+  longitude: number | null;
 }
+
+/** FR-289: the order went to a pin that is not the saved one, so the saved address is another place. */
+const isElsewhere = (order: OrderRow, saved: Pick<CustomerRow, "latitude" | "longitude">): boolean =>
+  order.latitude !== null && (order.latitude !== saved.latitude || order.longitude !== saved.longitude);
 
 const ADDRESS_COLUMNS: readonly [keyof Fill, string][] = [
   ["cep", "cep"],
@@ -107,7 +115,9 @@ async function applyFill(tx: Tx, restaurantId: string, orderId: string, order: O
     const value = fill[key];
     if (typeof value === "string" && value !== "") address[column] = value;
   }
-  const customer: Record<string, string> = { ...address };
+  const [saved] = await tx<Pick<CustomerRow, "latitude" | "longitude">[]>`
+    select latitude, longitude from public.customers where restaurant_id = ${restaurantId} and id = ${order.customer_id}`;
+  const customer: Record<string, string> = saved !== undefined && isElsewhere(order, saved) ? {} : { ...address };
   if (fill.cpfCnpj) customer.cpf_cnpj = fill.cpfCnpj;
   const customerColumns = Object.keys(customer);
   if (customerColumns.length > 0) {
@@ -134,7 +144,7 @@ async function applyFill(tx: Tx, restaurantId: string, orderId: string, order: O
 async function loadOrder(tx: Tx, restaurantId: string, orderId: string): Promise<OrderRow> {
   const [row] = await tx<OrderRow[]>`
     select code, status, fulfillment, customer_id, cep, logradouro, numero, complemento, bairro, cidade, uf,
-           codigo_municipio, payment_method, change_for_cents, delivery_fee_cents, total_cents
+           codigo_municipio, latitude, longitude, payment_method, change_for_cents, delivery_fee_cents, total_cents
     from public.orders where restaurant_id = ${restaurantId} and id = ${orderId}
     for update
   `;
@@ -265,7 +275,8 @@ export const issueInvoice = defineService({
     }
 
     const [customer] = await tx<CustomerRow[]>`
-      select name, cpf_cnpj, cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio
+      select name, cpf_cnpj, cep, logradouro, numero, complemento, bairro, cidade, uf, codigo_municipio,
+             latitude, longitude
       from public.customers where restaurant_id = ${restaurantId} and id = ${order.customer_id}
     `;
     if (customer === undefined) throw new AppError("not_found", "Customer not found.");
@@ -312,14 +323,15 @@ export const issueInvoice = defineService({
       uf: order.uf,
       codigoMunicipio: order.codigo_municipio,
     };
+    const elsewhere = isElsewhere(order, customer);
     const invoiceCustomer: InvoiceCustomer = {
       name: customer.name,
       cpfCnpj: customer.cpf_cnpj,
-      cep: customer.cep,
-      logradouro: customer.logradouro,
-      numero: customer.numero,
-      complemento: customer.complemento,
-      bairro: customer.bairro,
+      cep: elsewhere ? null : customer.cep,
+      logradouro: elsewhere ? null : customer.logradouro,
+      numero: elsewhere ? null : customer.numero,
+      complemento: elsewhere ? null : customer.complemento,
+      bairro: elsewhere ? null : customer.bairro,
       cidade: customer.cidade ?? place?.cidade ?? null,
       uf: customer.uf ?? place?.uf ?? null,
       codigoMunicipio: customer.codigo_municipio ?? place?.codigo_municipio ?? null,

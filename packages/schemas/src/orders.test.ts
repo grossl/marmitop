@@ -130,10 +130,8 @@ describe("createOrderActionSchema (dashboard Server Action, camelCase)", () => {
     expect(r.source).toBe("counter");
     expect(r.changeForCents).toBe(5000);
   });
-  test("a delivery order without logradouro or bairro gets field errors (FR-034)", () => {
-    const r = createOrderActionSchema.safeParse({ ...action, logradouro: "", bairro: undefined });
-    if (r.success) throw new Error("should fail");
-    expect(r.error.issues.map((i) => i.path.join(".")).sort()).toEqual(["bairro", "logradouro"]);
+  test("the service checks the delivery address, because a saved map pin needs no street (FR-289)", () => {
+    expect(createOrderActionSchema.safeParse({ ...action, logradouro: "", bairro: undefined }).success).toBe(true);
   });
   test("pickup does not need an address", () => {
     expect(

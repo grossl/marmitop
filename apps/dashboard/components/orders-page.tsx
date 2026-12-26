@@ -57,6 +57,7 @@ import {
   initials,
   sourceLabel,
 } from "@/components/orders-format";
+import { MapLink } from "@/components/map-link";
 import {
   cancelOrderAction,
   changeOrderStatusAction,
@@ -583,7 +584,10 @@ export function OrderDetailDialog({
               <dt className="text-muted-foreground">Origem</dt>
               <dd className="text-right">{sourceLabel(order.source)}</dd>
               <dt className="text-muted-foreground">Endereço</dt>
-              <dd className="text-right">{order.addressLine || "—"}</dd>
+              <dd className="text-right">
+                {order.addressLine || "—"}
+                <MapLink url={order.mapUrl} className="justify-end" />
+              </dd>
               {order.notes && (
                 <>
                   <dt className="text-muted-foreground">Observação</dt>

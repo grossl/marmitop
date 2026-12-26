@@ -10,6 +10,8 @@
 //        first; storing it would duplicate the message (06.api-spec.md).
 
 import {
+  type AddressAnswer,
+  addressDetailsBody,
   addressFormBody,
   findNeighborhood,
   type GatewayMessage,
@@ -20,11 +22,11 @@ import {
 import type { Tx } from "@mt/db";
 
 import type { ServiceDeps } from "../../deps";
+import { resendFormAsText } from "../ai/address-form";
 import { ingestInboundMessage } from "../messaging/ingest-inbound";
 import { loadOrderSettings } from "../orders/order-settings";
 import { afterInboundMessage } from "./after-inbound";
 import type { AutomaticResult } from "./automatic";
-import { resendFormAsText } from "../ai/address-form";
 
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 
@@ -77,12 +79,25 @@ export async function applyStatusUpdate(
 /** FR-283: a picked neighborhood takes the name that the restaurant saved, in the address and in the text. */
 async function withSavedNeighborhood(tx: Tx, restaurantId: string, message: GatewayMessage): Promise<GatewayMessage> {
   const form = message.addressForm;
-  if (!form?.bairro) return message;
+  const bairro = form?.bairro ?? message.addressDetails?.bairro;
+  if (!bairro) return message;
   const { deliveryFees } = await loadOrderSettings(tx, restaurantId);
-  const saved = findNeighborhood(deliveryFees, form.bairro);
+  const saved = findNeighborhood(deliveryFees, bairro);
   if (saved === null) return message;
-  const addressForm = { ...form, bairro: saved.neighborhood };
-  return { ...message, addressForm, body: addressFormBody(addressForm) };
+  if (form) {
+    const addressForm = { ...form, bairro: saved.neighborhood };
+    return { ...message, addressForm, body: addressFormBody(addressForm) };
+  }
+  if (!message.addressDetails) return message;
+  const addressDetails = { ...message.addressDetails, bairro: saved.neighborhood };
+  return { ...message, addressDetails, body: addressDetailsBody(addressDetails) };
+}
+
+/** What the next assistant turn copies to the cart (FR-278, FR-286, FR-287). */
+function addressAnswerOf(message: GatewayMessage): AddressAnswer | null {
+  if (message.addressForm) return message.addressForm;
+  if (message.addressDetails) return { kind: "details", ...message.addressDetails };
+  return message.location ? { kind: "location", ...message.location } : null;
 }
 
 /** Runs in the caller's transaction, under the restaurant's `system` context. */
@@ -113,12 +128,12 @@ export async function applyGatewayMessage(
     return { action: "ignored", reason: "no_phone" };
   }
 
-  const { body, addressForm } = await withSavedNeighborhood(tx, restaurantId, message);
+  const named = await withSavedNeighborhood(tx, restaurantId, message);
   const ingest = await ingestInboundMessage(tx, restaurantId, {
     phone: message.contactAddress,
-    body,
+    body: named.body,
     replyId: message.replyId,
-    formAnswers: addressForm ?? null,
+    formAnswers: addressAnswerOf(named),
     externalId: message.externalId,
     receivedAt: message.createdAt,
   });
@@ -134,7 +149,7 @@ export async function applyGatewayMessage(
     conversationId: ingest.conversationId,
     conversationCreated: ingest.conversationCreated,
     messageId: ingest.messageId,
-    body,
+    body: named.body,
     replyId: message.replyId,
   });
   // message.received (FR-146) was emitted by ingestInboundMessage, in this transaction.

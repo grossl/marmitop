@@ -4,7 +4,7 @@
 // report, so a job that comes back after a lost report is not printed twice.
 // Logs carry the job id and order code only (NFR-064).
 
-import { encodeEscPos, type OrderTicketInput, renderOrderTicket } from "@mt/core";
+import { encodeEscPos, type OrderTicketInput, renderOrderTicket, toGeoPoint } from "@mt/core";
 
 import type { ClaimedJob, Logger, PrintedRecord, PrintJobApi, TicketPrinter, WireTicket } from "./ports";
 
@@ -50,6 +50,7 @@ export function toTicketInput(t: WireTicket): OrderTicketInput {
     cidade: o.cidade,
     uf: o.uf,
     cep: o.cep,
+    location: toGeoPoint(o.latitude, o.longitude),
     paymentMethod: o.payment_method,
     changeForCents: o.change_for_cents,
     subtotalCents: o.subtotal_cents,

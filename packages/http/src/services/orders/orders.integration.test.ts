@@ -38,7 +38,7 @@ afterAll(async () => {
 });
 
 // The dashboard form always sends the address it copied from the customer
-// (createOrderActionSchema requires logradouro and bairro for delivery, FR-034).
+// (the service requires logradouro and bairro for delivery, FR-034; a saved map pin is the exception, FR-289).
 const base = (over: Record<string, unknown> = {}) => ({
   customerId: a.customerId,
   items: [{ menuItemId: a.menuItemId, sizeId: a.menuItemSizeId, qty: 2 }],

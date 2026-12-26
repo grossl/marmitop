@@ -147,6 +147,8 @@ export interface RestaurantSettingsRow {
   delivery_fee_cents: number;
   /** Migration 0040, ADR-050. */
   delivery_fees: { neighborhood: string; fee_cents: number }[];
+  /** Migration 0042, ADR-052. */
+  delivery_address_method: "form" | "location";
   timezone: string;
   /** Migration 0029, ADR-035. */
   auto_confirm_menu_orders: boolean;
@@ -292,7 +294,13 @@ export interface AddressColumns {
   codigo_municipio: string | null;
 }
 
-export interface CustomerRow extends AddressColumns {
+/** The map pin (migration 0042, ADR-052): both or neither. */
+export interface LocationColumns {
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export interface CustomerRow extends AddressColumns, LocationColumns {
   id: string;
   restaurant_id: string;
   name: string;
@@ -399,7 +407,7 @@ export interface OrderCounterRow {
   last_value: number;
 }
 
-export interface OrderRow extends AddressColumns {
+export interface OrderRow extends AddressColumns, LocationColumns {
   id: string;
   restaurant_id: string;
   /** `ORD-NNN`. */
@@ -619,6 +627,12 @@ export interface AiCartRow {
   numero: string | null;
   complemento: string | null;
   bairro: string | null;
+  /** FR-286, FR-288 (migration 0042). */
+  latitude: number | null;
+  longitude: number | null;
+  address_asked_key: string | null;
+  address_asked_at: Date | null;
+  address_confirmed_key: string | null;
   /** FR-273, FR-274 (migration 0038). */
   payment_method: PaymentMethod | null;
   change_answered: boolean;

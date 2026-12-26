@@ -233,6 +233,51 @@ function ToggleRow({ title, description, checked, onChange }: { title: string; d
   );
 }
 
+type AddressMethod = SettingsView["preferences"]["deliveryAddressMethod"];
+
+const ADDRESS_METHODS: readonly { value: AddressMethod; label: string; description: string }[] = [
+  { value: "form", label: "Formulário", description: "O cliente preenche rua, número, bairro e complemento." },
+  {
+    value: "location",
+    label: "Localização",
+    description: "O cliente envia a localização pelo WhatsApp, completa número e complemento e confirma o endereço.",
+  },
+];
+
+/** FR-285: how the assistant asks for the delivery address. */
+function AddressMethodField({ value, onChange }: { value: AddressMethod; onChange: (v: AddressMethod) => void }) {
+  return (
+    <fieldset>
+      <legend className="text-sm font-medium text-foreground">Endereço de entrega no WhatsApp</legend>
+      <p className="mt-0.5 text-xs text-muted-foreground">Como o assistente pede o endereço nos pedidos para entrega.</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {ADDRESS_METHODS.map((m) => (
+          <label
+            key={m.value}
+            className={cn(
+              "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 focus-within:ring-2 focus-within:ring-ring",
+              value === m.value ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50",
+            )}
+          >
+            <input
+              type="radio"
+              name="delivery-address-method"
+              value={m.value}
+              checked={value === m.value}
+              onChange={() => onChange(m.value)}
+              className="mt-0.5 accent-primary"
+            />
+            <span>
+              <span className="block text-sm font-medium text-foreground">{m.label}</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">{m.description}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 /** Write-only secret input: shows "configurado" and the last four characters, never the value (FR-094). */
 function SecretField({
   label,
@@ -351,6 +396,7 @@ function RestaurantSettings({ settings, printAppUrl }: { settings: SettingsView;
     timezone: pr.timezone,
     autoConfirmMenuOrders: pr.autoConfirmMenuOrders,
     autoPrintOrders: pr.autoPrintOrders,
+    deliveryAddressMethod: pr.deliveryAddressMethod,
   });
   const prefSection = useSection();
   const [feeError, setFeeError] = useState<string | null>(null);
@@ -377,6 +423,7 @@ function RestaurantSettings({ settings, printAppUrl }: { settings: SettingsView;
           timezone: prefs.timezone,
           autoConfirmMenuOrders: prefs.autoConfirmMenuOrders,
           autoPrintOrders: prefs.autoPrintOrders,
+          deliveryAddressMethod: prefs.deliveryAddressMethod,
         }),
       "Preferências salvas.",
     );
@@ -454,6 +501,10 @@ function RestaurantSettings({ settings, printAppUrl }: { settings: SettingsView;
               description="Mostra o tempo estimado durante o pedido."
               checked={prefs.showDeliveryEstimate}
               onChange={(showDeliveryEstimate) => setPrefs((prev) => ({ ...prev, showDeliveryEstimate }))}
+            />
+            <AddressMethodField
+              value={prefs.deliveryAddressMethod}
+              onChange={(deliveryAddressMethod) => setPrefs((prev) => ({ ...prev, deliveryAddressMethod }))}
             />
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Taxa de entrega (R$)" error={feeError ?? prefSection.errors.deliveryFeeCents}>

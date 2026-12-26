@@ -3,6 +3,8 @@
 // v1 has one timezone, the settings default; a fixed zone also keeps server
 // and browser renders identical.
 
+import { PIN_LABEL } from "@mt/core/location";
+
 const TIME_ZONE = "America/Sao_Paulo";
 
 const timeFmt = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: TIME_ZONE });
@@ -76,8 +78,10 @@ export function addressLine(a: {
   bairro: string | null;
   cidade: string | null;
   uf: string | null;
+  latitude?: number | null;
 }): string {
-  const street = [a.logradouro, a.numero].filter(Boolean).join(", ");
+  const pin = a.latitude == null ? null : PIN_LABEL;
+  const street = [a.logradouro || pin, a.numero].filter(Boolean).join(", ");
   const streetFull = [street, a.complemento].filter(Boolean).join(" ");
   const city = [a.cidade, a.uf].filter(Boolean).join("/");
   const tail = [a.bairro, city].filter(Boolean).join(", ");
