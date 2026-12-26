@@ -81,17 +81,22 @@ describe("a pin in the cart (FR-286)", () => {
 
 describe("what is missing (FR-288, FR-289)", () => {
   const delivery = applyCartPatch(emptyCart(), { fulfillment: "delivery" });
-  test("location, then number, then the confirmation", () => {
+  test("location, then number, and no question about a place just sent", () => {
     expect(addressMissing(delivery)).toEqual(["location"]);
     expect(addressMissing(pin())).toEqual(["numero"]);
     const cart = details(pin());
-    expect(addressMissing(cart)).toEqual(["address_confirmation"]);
-    expect(addressMissing({ ...cart, addressConfirmed: addressKey(cart.address, cart.location) })).toEqual([]);
+    expect(addressMissing(cart)).toEqual([]);
+    expect(addressMissing(applyCartPatch(cart, { address: { numero: "9" } }))).toEqual([]);
   });
-  test("a changed number needs a new confirmation", () => {
-    const cart = details(pin());
-    const confirmed = { ...cart, addressConfirmed: addressKey(cart.address, cart.location) };
-    expect(addressMissing(applyCartPatch(confirmed, { address: { numero: "9" } }))).toEqual(["address_confirmation"]);
+  test("a saved address needs the confirmation, also with another number, until the customer agrees", () => {
+    const saved = applyCartPatch(delivery, { location: PIN, address: { numero: "342" } });
+    expect(addressMissing(saved)).toEqual(["address_confirmation"]);
+    expect(addressMissing(applyCartPatch(saved, { address: { numero: "9" } }))).toEqual(["address_confirmation"]);
+    const agreed = { ...saved, addressConfirmed: addressKey(saved.address, PIN) };
+    expect(addressMissing(agreed)).toEqual([]);
+    expect(addressMissing(applyCartPatch(agreed, { address: { numero: "9" } }))).toEqual([]);
+    expect(addressMissing(pin(saved))).toEqual(["numero"]);
+    expect(addressMissing(details(pin(saved)))).toEqual([]);
   });
   test("a submitted full form counts as confirmed", () => {
     const form = { logradouro: "Rua B", numero: "2", bairro: "Centro", complemento: null };
@@ -147,7 +152,7 @@ describe("the short form (FR-287)", () => {
       addressDetails: { numero: "S/N", complemento: null },
     });
     const cart = applyAddressAnswer(pin(), { kind: "details", ...m.addressDetails! }, "location");
-    expect(addressMissing(cart)).toEqual(["address_confirmation"]);
+    expect(addressMissing(cart)).toEqual([]);
   });
   test("one answer is enough, and another form is not this one", () => {
     expect(addressDetailsOf(formReply({ mt_complemento: "casa 2" }))).toEqual({ numero: "S/N", complemento: "casa 2" });

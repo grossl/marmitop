@@ -133,11 +133,10 @@ const setFee = (orderId: string, deliveryFeeCents: number) =>
 const savePin = (p = PIN) =>
   db`update public.customers set latitude = ${p.latitude}, longitude = ${p.longitude}, numero = '342',
      complemento = 'apto 12' where id = ${a.customerId}`;
-/** Items, pin, number: everything but the confirmation. */
+/** A later order: the saved pin is in the cart, and the customer got the question. */
 async function readyToConfirm() {
-  await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
-  await turn(await sendPin(), [{ text: "Qual é o número?" }]);
-  await turn(await sendDetails(), ask);
+  await savePin();
+  await turn(await receive({}), [order(), ...ask]);
 }
 
 beforeAll(async () => {
@@ -169,17 +168,23 @@ beforeEach(async () => {
 afterAll(async () => db.end());
 
 describe("the chat order with a pin", () => {
-  test("pin, details, tap, summary, order; the customer keeps the pin", async () => {
+  test("pin, details, summary, order, with no question; the next order asks about the kept pin", async () => {
     await db`update public.customers set logradouro = 'Rua Velha', numero = '1', bairro = 'Sul', cep = '01001000'
              where id = ${a.customerId}`;
-    // A saved address is confirmed too, and "Outro endereço" leads to the pin.
+    // A saved address is confirmed, and "Outro endereço" leads to the pin.
     await turn(await receive({}), [order(), ...ask]);
     await turn(await receive(await button("Outro endereço")), [{ text: "Me envia a localização?" }]);
     await turn(await sendPin(), [{ text: "Qual é o número?" }]);
     expect(await cart()).toMatchObject({ ...PIN, logradouro: null, numero: null, bairro: null });
-    await turn(await sendDetails(), ask);
-    await turn(await receive(await button("Sim, está certo")), [tool("send_order_summary"), { text: "" }]);
-    expect(await confirmed()).toBe(true);
+    const calls = await turn(await sendDetails(), [
+      tool("send_address_confirmation"),
+      tool("send_order_summary"),
+      { text: "" },
+    ]);
+    expect(calls).toMatchObject([
+      { ok: false, error_code: "not_needed" },
+      { ok: true, error_code: null },
+    ]);
     await turn(await receive(await button("Confirmar")), []);
 
     const placed = await cart();
@@ -189,6 +194,23 @@ describe("the chat order with a pin", () => {
     expect(view.mapUrl).toBe(mapsUrl(PIN));
     expect(view.addressLine).toStartWith("Localização no mapa, 342 - apto 12");
     expect(await customer()).toMatchObject({ ...PIN, logradouro: null, numero: "342", bairro: null, cep: null });
+
+    const next = await turn(await receive({ body: "quero mais uma" }), [order(), tool("send_order_summary"), ...ask]);
+    expect(next.map((c) => c.error_code)).toEqual([null, "cart_incomplete", null]);
+    await turn(await receive(await button("Sim, entregar aqui")), [tool("send_order_summary"), { text: "" }]);
+    expect(await confirmed()).toBe(true);
+  });
+
+  test("a typed address needs no question, and the saved street does", async () => {
+    await db`update public.customers set logradouro = 'Rua Velha', numero = '1', bairro = 'Sul' where id = ${a.customerId}`;
+    const address = (logradouro: string) =>
+      update({ address: { logradouro, numero: "5", bairro: "Centro", complemento: null } });
+    const codes = async (street: string) =>
+      (await turn(await receive({}), [order(), address(street), tool("send_order_summary"), { text: "" }])).map(
+        (c) => c.error_code,
+      );
+    expect(await codes("rua velha")).toEqual([null, null, "cart_incomplete"]);
+    expect(await codes("Rua Nova")).toEqual([null, null, null]);
   });
 
   test("the pin and the details count when they arrive before one turn", async () => {
@@ -207,8 +229,8 @@ describe("the chat order with a pin", () => {
              on conflict (restaurant_id, kind) do update set enabled = true`;
     await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
     await turn(await sendPin(), [{ text: "Tem número ou complemento?" }]);
-    expect(await turn(await sendDetails({ numero: "S/N", complemento: null }), ask)).toMatchObject([{ ok: true }]);
-    await turn(await receive(await button("Sim, está certo")), [tool("send_order_summary"), { text: "" }]);
+    const summary = [tool("send_order_summary"), { text: "" }];
+    expect(await turn(await sendDetails({ numero: "S/N", complemento: null }), summary)).toMatchObject([{ ok: true }]);
     const last = async (like: string) =>
       (
         await db<{ body: string }[]>`
@@ -251,14 +273,14 @@ describe("the chat order with a pin", () => {
 
 describe("the confirmation (FR-288)", () => {
   test("the server refuses the summary without it, also when the model claims it", async () => {
-    await turn(await receive({}), [order(), { text: "Me envia a localização?" }]);
-    await turn(await sendPin(), [{ text: "Qual é o número?" }]);
-    const calls = await turn(await sendDetails(), [
+    await savePin();
+    const calls = await turn(await receive({}), [
+      order(),
       update({ address_confirmed: true }),
       tool("send_order_summary"),
       { text: "" },
     ]);
-    expect(calls[1]).toMatchObject({ ok: false, error_code: "cart_incomplete" });
+    expect(calls[2]).toMatchObject({ ok: false, error_code: "cart_incomplete" });
     expect((await cart()).address_confirmed_key).toBeNull();
   });
 
@@ -276,17 +298,25 @@ describe("the confirmation (FR-288)", () => {
 
   test("an old button does not confirm another pin", async () => {
     await readyToConfirm();
-    const old = await button("Sim, está certo");
-    await turn(await sendPin(OTHER), [{ text: "Qual é o número?" }]);
-    await turn(await sendDetails(), [{ text: "ok" }]);
+    const old = await button("Sim, entregar aqui");
+    await savePin(OTHER);
+    await db`delete from public.ai_carts where restaurant_id = ${a.restaurantId}`;
+    await turn(await receive({}), [order(), ...ask]);
     await turn(await receive(old), [{ text: "ok" }]);
     expect((await cart()).address_confirmed_key).toBeNull();
   });
 
-  test("Corrigir takes the confirmation back", async () => {
+  test("Outro endereço and the new pin before one turn: no second question", async () => {
     await readyToConfirm();
-    const no = await button("Corrigir");
-    await turn(await receive(await button("Sim, está certo")), [{ text: "Como vai pagar?" }]);
+    await receive(await button("Outro endereço"));
+    await sendPin(OTHER);
+    expect(await turn(await sendDetails(), [tool("send_order_summary"), { text: "" }])).toMatchObject([{ ok: true }]);
+  });
+
+  test("Outro endereço takes the confirmation back", async () => {
+    await readyToConfirm();
+    const no = await button("Outro endereço");
+    await turn(await receive(await button("Sim, entregar aqui")), [{ text: "Como vai pagar?" }]);
     expect(await confirmed()).toBe(true);
     const calls = await turn(await receive(no), [tool("send_order_summary"), { text: "Me envia a localização?" }]);
     expect(calls[0]).toMatchObject({ ok: false, error_code: "cart_incomplete" });

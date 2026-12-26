@@ -192,7 +192,7 @@ async function updateCart(tx: Tx, deps: ServiceDeps, scope: AiToolScope, raw: un
     tx,
     scope,
     cart,
-    await withSavedAddress(tx, scope, patched, settings),
+    await withTypedAddress(tx, scope, await withSavedAddress(tx, scope, patched, settings), input.address?.logradouro),
     input.address_confirmed === true,
   );
   const { menu, weekday } = await loadTodayMenu(tx, deps, scope.restaurantId);
@@ -289,6 +289,20 @@ async function loadSavedAddress(tx: Tx, scope: AiToolScope): Promise<SavedAddres
     },
     location: toGeoPoint(r?.latitude, r?.longitude),
   };
+}
+
+/** FR-288: a street that the customer typed in this order needs no question. The saved street does. */
+async function withTypedAddress(
+  tx: Tx,
+  scope: AiToolScope,
+  cart: CartState,
+  typed: string | null | undefined,
+): Promise<CartState> {
+  if (!typed?.trim()) return cart;
+  const fold = (v: string | null) => v?.trim().toLocaleLowerCase("pt-BR") ?? null;
+  const saved = await loadSavedAddress(tx, scope);
+  if (fold(typed) === fold(saved.address.logradouro)) return cart;
+  return { ...cart, addressConfirmed: addressKey(cart.address, cart.location) };
 }
 
 /**

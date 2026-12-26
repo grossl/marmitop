@@ -240,7 +240,7 @@ const ADDRESS_METHODS: readonly { value: AddressMethod; label: string; descripti
   {
     value: "location",
     label: "Localização",
-    description: "O cliente envia a localização pelo WhatsApp, completa número e complemento e confirma o endereço.",
+    description: "O cliente envia a localização pelo WhatsApp, e completa número e complemento. Nos próximos pedidos, confirma o endereço salvo.",
   },
 ];
 

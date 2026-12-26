@@ -31,7 +31,8 @@ export function applyAddressAnswer(cart: CartState, answer: AddressAnswer, metho
       { ...cart, address: NO_ADDRESS, location: null },
       { fulfillment: "delivery", location },
     );
-    return { ...next, addressConfirmed: null };
+    // FR-288: the customer just sent this place, so nobody asks about it.
+    return { ...next, addressConfirmed: addressKey(next.address, location) };
   }
   if (cart.location === null && cart.address.logradouro === null) return cart;
   return applyCartPatch(cart, {
@@ -62,7 +63,7 @@ export interface AddressQuestion {
   readonly interactive: MessageButtons;
 }
 
-/** FR-288. The server writes it, as it writes the summary. `saved`: the address comes from the customer record. */
+/** FR-288. The server writes it, as it writes the summary. `saved`: the address equals the customer record. */
 export function addressQuestion(cart: CartState, saved: boolean): AddressQuestion {
   const { address, location } = cart;
   const key = addressKey(address, location);

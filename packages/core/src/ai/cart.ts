@@ -27,7 +27,7 @@ export interface CartState {
   readonly address: CartAddress;
   /** The map pin of the address (FR-286). */
   readonly location: GeoPoint | null;
-  /** The `addressKey` that the customer confirmed (FR-288). Another address has another key. */
+  /** The `addressKey` that the customer gave in this order, or confirmed (FR-288). */
   readonly addressConfirmed: string | null;
   readonly customerName: string | null;
   readonly paymentMethod: PaymentMethod | null;
@@ -143,12 +143,15 @@ export function applyCartPatch(cart: CartState, patch: CartPatch): CartState {
   const paymentMethod = patch.paymentMethod ?? cart.paymentMethod;
   const cash = paymentMethod === "dinheiro";
   const change = patch.change ?? null;
+  const location = patch.location !== undefined ? patch.location : moved ? null : cart.location;
+  // FR-288: a correction of an address that the customer gave or confirmed is not asked again.
+  const known = cart.addressConfirmed !== null && cart.addressConfirmed === addressKey(cart.address, cart.location);
   const next: CartState = {
     lines: patch.lines == null ? cart.lines : patch.lines.map((l) => ({ ...l, notes: clean(l.notes) })),
     fulfillment: patch.fulfillment ?? cart.fulfillment,
     address,
-    location: patch.location !== undefined ? patch.location : moved ? null : cart.location,
-    addressConfirmed: cart.addressConfirmed,
+    location,
+    addressConfirmed: known ? addressKey(address, location) : cart.addressConfirmed,
     customerName: isCustomerName(patch.customerName) ? clean(patch.customerName) : cart.customerName,
     paymentMethod,
     changeAnswered: cash && (change !== null || cart.changeAnswered),
@@ -164,7 +167,7 @@ export interface AddressRules {
   readonly method: DeliveryAddressMethod;
 }
 
-/** FR-289: a pin needs no street, and a neighborhood only for the fee. FR-288: `location` needs a confirmation. */
+/** FR-289: a pin needs no street, and a neighborhood only for the fee. FR-288: `location` asks about a saved address. */
 function missingAddressFields(cart: CartState, rules: AddressRules): CartField[] {
   const { address, location } = cart;
   if (rules.method === "location" && location === null && address.logradouro === null) return ["location"];
