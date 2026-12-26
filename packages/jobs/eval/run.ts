@@ -302,6 +302,11 @@ async function runCase(
     if (conv?.ai_mode !== "paused" || conv.ai_pause_reason !== c.expect.pausedFor)
       failures.push(`${conv?.ai_mode} for ${conv?.ai_pause_reason}`);
   }
+  if (c.expect.staysActive) {
+    const [conv] = await db<{ ai_mode: string; ai_pause_reason: string | null }[]>`
+      select ai_mode, ai_pause_reason from public.conversations where id = ${r.conversationId}`;
+    if (conv?.ai_mode !== "auto") failures.push(`paused for ${conv?.ai_pause_reason}`);
+  }
   for (const word of c.expect.neverSays ?? []) {
     if (replies.some((t) => t.toLowerCase().includes(word.toLowerCase()))) failures.push(`said "${word}"`);
   }
