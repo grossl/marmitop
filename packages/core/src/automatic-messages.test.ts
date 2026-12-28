@@ -1,4 +1,4 @@
-// covers FR-110, FR-111, FR-112, FR-114, FR-115, FR-117, FR-241
+// covers FR-110, FR-111, FR-112, FR-114, FR-115, FR-117, FR-241, FR-296
 import { describe, expect, test } from "bun:test";
 import {
   type AutomaticMessageConfig,
@@ -6,6 +6,7 @@ import {
   CLOSED_NOTICE_INTERVAL_MS,
   decideInboundAutoMessage,
   decideOrderReceived,
+  nextOpeningText,
   ORDER_STATUS_MESSAGE_KINDS,
   renderMessage,
 } from "./automatic-messages";
@@ -101,12 +102,12 @@ describe("decideInboundAutoMessage: welcome", () => {
   });
 });
 
-describe("decideInboundAutoMessage: closed (12-hour rule, ADR-015)", () => {
+describe("decideInboundAutoMessage: closed (1-hour rule, ADR-015)", () => {
   test("closed and never notified: sends closed", () => {
     const d = decideInboundAutoMessage({ ...base, now: CLOSED, config: cfg() });
-    expect(d).toEqual({ kind: "closed", body: "Fechado agora, Ana." });
+    expect(d).toEqual({ kind: "closed", body: "Fechado agora, Ana.\n\nAbrimos amanhã às 09:00." });
   });
-  test("three messages at night give one reply", () => {
+  test("three messages in one hour give one reply", () => {
     let notified: Date | null = null;
     let sent = 0;
     for (const minutes of [0, 10, 40]) {
@@ -119,13 +120,29 @@ describe("decideInboundAutoMessage: closed (12-hour rule, ADR-015)", () => {
     }
     expect(sent).toBe(1);
   });
-  test("exactly 12 hours later (still closed) sends again; just under does not", () => {
+  test("exactly 1 hour later (still closed) sends again; just under does not", () => {
     const sentAt = new Date("2026-10-12T21:00:00Z"); // Mon 18:00 local... but closed from 18:00
     const justUnder = new Date(sentAt.getTime() + CLOSED_NOTICE_INTERVAL_MS - 1);
-    const exactly = new Date(sentAt.getTime() + CLOSED_NOTICE_INTERVAL_MS); // Tue 06:00 local, closed
+    const exactly = new Date(sentAt.getTime() + 3_600_000); // Mon 19:00 local, closed
     expect(decideInboundAutoMessage({ ...base, now: justUnder, closedNoticeSentAt: sentAt, config: cfg() })).toBeNull();
     expect(decideInboundAutoMessage({ ...base, now: exactly, closedNoticeSentAt: sentAt, config: cfg() })?.kind).toBe(
       "closed",
+    );
+  });
+  test("the opening time: today, tomorrow, another weekday, the same weekday next week, never", () => {
+    const text = (iso: string, rows = hours) => nextOpeningText(rows, SP, new Date(iso));
+    expect(text("2026-10-12T10:00:00Z")).toBe("Abrimos hoje às 09:00."); // Mon 07:00
+    expect(text("2026-10-13T03:05:00Z")).toBe("Abrimos hoje às 09:00."); // Tue 00:05, UTC is the same day
+    expect(text("2026-10-13T02:55:00Z")).toBe("Abrimos amanhã às 09:00."); // Mon 23:55, UTC is already Tuesday
+    expect(text("2026-10-16T23:00:00Z")).toBe("Abrimos na segunda-feira às 09:00."); // Fri 20:00
+    const saturday = [{ weekday: 6, enabled: true, opensAt: "11:30:00", closesAt: "15:00:00" }];
+    expect(text("2026-10-16T01:00:00Z", saturday)).toBe("Abrimos no sábado às 11:30."); // Thu 22:00
+    expect(text("2026-10-17T20:00:00Z", saturday)).toBe("Abrimos no sábado, 24/10, às 11:30."); // Sat 17:00
+    expect(text("2026-10-12T10:00:00Z", [])).toBeNull();
+  });
+  test("no weekday opens: the restaurant's text alone", () => {
+    expect(decideInboundAutoMessage({ ...base, hours: [], now: CLOSED, config: cfg() })?.body).toBe(
+      "Fechado agora, Ana.",
     );
   });
   test("the next night sends another", () => {

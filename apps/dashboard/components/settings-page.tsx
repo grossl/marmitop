@@ -625,7 +625,7 @@ const MESSAGE_COPY = {
     title: "Mensagem de boas-vindas",
     description: "Enviada quando um novo cliente inicia uma conversa. Com a Atendente IA ligada, a IA faz a saudação.",
   },
-  closed: { title: "Fora do horário", description: "Enviada automaticamente quando o restaurante está fechado." },
+  closed: { title: "Fora do horário", description: "Enviada quando o restaurante está fechado, no máximo uma vez por hora. O próximo horário de abertura entra no final." },
   order_received: { title: "Pedido recebido", description: "Confirma o recebimento de um novo pedido." },
   order_confirmed: { title: "Pedido confirmado", description: "Enviada quando o pedido é confirmado." },
   order_ready: {

@@ -2,7 +2,7 @@
 // Pure decisions: the service stores the message row and enqueues the job in the same
 // transaction.
 
-import { type BusinessHoursRow, isOpenAt } from "./business-hours";
+import { type BusinessHoursRow, isOpenAt, localParts, nextOpening } from "./business-hours";
 import { type Fulfillment, isForwardOrCancel, type OrderStatus } from "./order-status";
 import { decideServiceWindow } from "./service-window";
 
@@ -34,8 +34,34 @@ export interface AutomaticMessageConfig {
 
 export type AutomaticMessagesConfig = Readonly<Record<AutomaticKind, AutomaticMessageConfig>>;
 
-/** ADR-015: at most one `closed` message per conversation in any 12 hours. */
-export const CLOSED_NOTICE_INTERVAL_MS = 12 * 60 * 60 * 1000;
+/** ADR-015 Amendment 1: at most one `closed` message per conversation in any hour. */
+export const CLOSED_NOTICE_INTERVAL_MS = 60 * 60 * 1000;
+
+const ON_WEEKDAY = [
+  "no domingo",
+  "na segunda-feira",
+  "na terça-feira",
+  "na quarta-feira",
+  "na quinta-feira",
+  "na sexta-feira",
+  "no sábado",
+] as const;
+
+/** FR-296: "Abrimos hoje às 08:00." in the restaurant's timezone, or null when no weekday opens. */
+export function nextOpeningText(hours: readonly BusinessHoursRow[], timezone: string, now: Date): string | null {
+  const opening = nextOpening(hours, timezone, now);
+  if (opening === null) return null;
+  const from = localParts(now, timezone);
+  const to = localParts(opening, timezone);
+  const days = Math.round(
+    (Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(from.year, from.month - 1, from.day)) / 86_400_000,
+  );
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const date = `${pad(to.day)}/${pad(to.month)}`;
+  // Seven days ahead is the same weekday as today, so the date tells them apart.
+  const day = days === 0 ? "hoje" : days === 1 ? "amanhã" : `${ON_WEEKDAY[to.weekday]}${days >= 7 ? `, ${date},` : ""}`;
+  return `Abrimos ${day} às ${pad(to.hour)}:${pad(to.minute)}.`;
+}
 
 export interface MessageVariables {
   readonly nome?: string;
@@ -85,7 +111,9 @@ export function decideInboundAutoMessage(input: InboundAutoMessageInput): AutoMe
   if (closed.enabled && !isOpenAt(input.hours, input.timezone, input.now)) {
     const last = input.closedNoticeSentAt;
     if (!last || input.now.getTime() - last.getTime() >= CLOSED_NOTICE_INTERVAL_MS) {
-      return { kind: "closed", body: renderMessage(closed.body, vars) };
+      const opening = nextOpeningText(input.hours, input.timezone, input.now);
+      const body = renderMessage(closed.body, vars);
+      return { kind: "closed", body: opening === null ? body : `${body}\n\n${opening}` };
     }
   }
 
