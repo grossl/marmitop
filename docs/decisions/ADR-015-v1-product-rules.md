@@ -20,3 +20,10 @@ Writing 02.requirements.md exposed five product rules that the goal does not sta
 
 * `order_invoices` writes: attendant and admin can insert. Only admin can request cancellation (service check plus RLS).
 * Business rule for the 30-second poll: pg_cron 1.5 and later accepts `'30 seconds'` schedules, and Supabase ships pg_cron 1.6, so the 30-second interval stands.
+
+## Amendment 1 — 2026-12-28: the closed message repeats after one hour
+
+In production, customers who wrote again on the same night got no answer for 12 hours. It looked like a failure of the assistant.
+
+* The `closed` message goes out at most once per conversation in any **hour**.
+* It ends with the next opening time: "Abrimos hoje às 08:00." (FR-296). The system writes this line, so the restaurant's text stays as it is.

@@ -148,7 +148,7 @@ describe("applyGatewayMessage (webhook and poll)", () => {
     expect(row?.n).toBe(1);
   });
 
-  test("closed: three messages at night give one reply; 12 hours later another (FR-111, ADR-015)", async () => {
+  test("closed: three messages give one reply; 1 hour later another, with the opening time (FR-111, FR-296)", async () => {
     await closeAllWeek();
     await setAuto("closed", true, "Estamos fechados, {{nome}}.");
     const phone = nextPhone();
@@ -160,11 +160,17 @@ describe("applyGatewayMessage (webhook and poll)", () => {
     // closed wins over welcome on the first message
     expect(kinds).toEqual(["closed", null, null]);
 
-    const later = createTestServiceDeps(db, { clock: new FixedClock(new Date(NOW.getTime() + 12 * 3600_000)) });
+    const later = createTestServiceDeps(db, { clock: new FixedClock(new Date(NOW.getTime() + 3600_000)) });
     const r = await asService(db, { restaurantId: a.restaurantId, actorType: "system" }, (tx) =>
       applyGatewayMessage(tx, later, a.restaurantId, inbound({ contactAddress: phone })),
     );
     expect(r.action === "ingested" && r.automatic?.kind).toBe("closed");
+    await openAllWeek();
+    await db`update public.business_hours set opens_at = '14:00', closes_at = '18:00' where restaurant_id = ${a.restaurantId}`;
+    const soon = await apply(inbound({ contactAddress: nextPhone() })); // Tuesday 12:00
+    const [sent] = await db<{ body: string }[]>`
+      select body from public.messages where id = ${soon.action === "ingested" ? (soon.automatic?.messageId ?? null) : null}`;
+    expect(sent?.body).toEndWith("\n\nAbrimos hoje às 14:00.");
     await openAllWeek();
   });
 

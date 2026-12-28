@@ -136,7 +136,7 @@ export interface AutomaticResult {
  * FR-110, FR-111, FR-113, ADR-015. Call it after a new (not duplicate) inbound
  * message is stored, in the same transaction. The inbound ingest already
  * updated the conversation row, so this transaction holds its lock: two
- * concurrent inbound messages cannot both send `closed` inside 12 hours.
+ * concurrent inbound messages cannot both send `closed` inside 1 hour.
  */
 export async function runInboundAutomation(
   tx: Tx,
